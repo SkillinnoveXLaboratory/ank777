@@ -1,0 +1,11 @@
+.env
+Server/node_modules/
+admin_panel/node_modules/
+MatkaInfoDemo/node_modules/
+MatkaInfoDemo/.expo/
+MatkaInfoDemo/.expo-build-check*/
+admin_panel/dist/
+*.log
+Prototype/
+SkillInnovex Quotation – Matka Results & Information Mobile Application.pdf
+.git-meta-backup/
