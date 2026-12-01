@@ -23,7 +23,7 @@ See `SKILL.md` for the full feature list and rules.
    npm test                      # API tests (in-memory MongoDB, no Atlas needed)
    ```
 2. **Admin panel** — `cd admin_panel`, copy `.env.example` to `.env`, then `npm install && npm run dev`
-   (http://localhost:5174). Add that URL to `CORS_ORIGINS`.
+   (http://localhost:5173). Add that URL to `CORS_ORIGINS`.
 3. **Mobile app** — `cd MatkaInfoDemo`, copy `.env.example` to `.env` and set `EXPO_PUBLIC_API_URL`
    (Android emulator: `http://10.0.2.2:4000/api`; phone: your computer's LAN IP), then `npm start`.
 

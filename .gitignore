@@ -11,3 +11,8 @@ SkillInnovex Quotation – Matka Results & Information Mobile Application.pdf
 .git-meta-backup/
 MatkaInfoDemo/.expo-*/
 *.pdf
+
+# Android signing keys - never commit
+*.jks
+*.keystore
+*.b64
