@@ -1,9 +1,14 @@
 {
-  "name": "matka-info-demo-server",
-  "version": "1.0.0",
+  "name": "ank777-server",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "scripts": { "dev": "node --watch server.js", "start": "node server.js", "test": "node --test test/*.test.js" },
+  "scripts": {
+    "dev": "node --watch server.js",
+    "start": "node server.js",
+    "seed": "node scripts/seed.js",
+    "test": "node --test --test-concurrency=1 test/*.test.js"
+  },
   "dependencies": {
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
@@ -12,5 +17,11 @@
     "express-rate-limit": "^7.5.0",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.9.5"
+  },
+  "devDependencies": {
+    "mongodb-memory-server": "^10.4.3"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

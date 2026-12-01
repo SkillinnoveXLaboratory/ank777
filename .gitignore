@@ -9,3 +9,5 @@ admin_panel/dist/
 Prototype/
 SkillInnovex Quotation – Matka Results & Information Mobile Application.pdf
 .git-meta-backup/
+MatkaInfoDemo/.expo-*/
+*.pdf

@@ -1,0 +1,303 @@
+import { Router } from 'express';
+import mongoose from 'mongoose';
+import { Activity, DATE, Market, Notification, Result, SlotResult, Ticket, TIME, User } from '../models.js';
+import { ankOf, dateKey, isValidJodi, isValidPanna, minutesNow, toMin, visibleResult, weekday, marketStatus } from '../results.js';
+import { ah, cleanUser, getSettings, httpError, logActivity, notify, notifyDueResults, requireAdmin } from '../services.js';
+
+const r = Router();
+r.use(requireAdmin);
+const who = (req) => req.admin.email;
+const oid = (id, what = 'Record') => { if (!mongoose.isValidObjectId(id)) throw httpError(404, `${what} not found.`); return id; };
+const str = (v, max = 500) => String(v ?? '').trim().slice(0, max);
+
+function parsePublishAt(v) {
+  if (!v) return null;
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) throw httpError(400, 'Invalid schedule time.');
+  if (d.getTime() > Date.now() + 2 * 86_400_000) throw httpError(400, 'Results can be scheduled at most 48 hours ahead.');
+  return d <= new Date() ? null : d;
+}
+
+// ---- dashboard -------------------------------------------------------------
+r.get('/dashboard', ah(async (_req, res) => {
+  const now = new Date();
+  const today = dateKey(now);
+  const startOfDay = new Date(Date.now() - minutesNow(now) * 60_000);
+  const [users, activeUsers, newUsers, markets, todays, openTickets, sentToday, recentUsers, activity] = await Promise.all([
+    User.countDocuments(), User.countDocuments({ active: true }), User.countDocuments({ createdAt: { $gte: startOfDay } }),
+    Market.find({ active: true }).sort({ sortOrder: 1, openTime: 1 }), Result.find({ marketDate: today }),
+    Ticket.countDocuments({ status: 'open' }), Notification.countDocuments({ createdAt: { $gte: startOfDay } }),
+    User.find().sort({ createdAt: -1 }).limit(5), Activity.find().sort({ createdAt: -1 }).limit(8),
+  ]);
+  const byMarket = new Map(todays.map((x) => [String(x.marketId), x]));
+  const nowMin = minutesNow(now), wd = weekday(today);
+  const board = markets.map((m) => {
+    const res0 = byMarket.get(String(m._id));
+    const v = visibleResult(res0, now);
+    const status = marketStatus(m, nowMin, wd);
+    const needsOpen = status !== 'holiday' && nowMin >= toMin(m.openTime) && !res0?.openPanna;
+    const needsClose = status === 'closed' && !res0?.closePanna;
+    return { id: String(m._id), name: m.name, openTime: m.openTime, closeTime: m.closeTime, status, text: v?.text || '***-**-***', pending: needsOpen || needsClose };
+  });
+  res.json({
+    users, activeUsers, newUsers, markets: markets.length, openTickets, sentToday,
+    declared: board.filter((b) => b.text.indexOf('*') === -1).length, pending: board.filter((b) => b.pending).length,
+    board, recentUsers: recentUsers.map(cleanUser), activity,
+  });
+}));
+
+// ---- markets ---------------------------------------------------------------
+function marketBody(b, partial = false) {
+  const out = {};
+  if (!partial || b.name !== undefined) { out.name = str(b.name, 40).toUpperCase(); if (out.name.length < 3) throw httpError(400, 'Market name must be at least 3 characters.'); }
+  for (const k of ['openTime', 'closeTime']) if (!partial || b[k] !== undefined) { if (!TIME.test(b[k] || '')) throw httpError(400, 'Times must be HH:MM (24-hour).'); out[k] = b[k]; }
+  if (b.days !== undefined) { const days = [...new Set((b.days || []).map(Number))].filter((d) => d >= 0 && d <= 6); if (!days.length) throw httpError(400, 'Choose at least one running day.'); out.days = days.sort(); }
+  if (b.active !== undefined) out.active = !!b.active;
+  if (b.sortOrder !== undefined) out.sortOrder = Number(b.sortOrder) || 0;
+  return out;
+}
+
+r.get('/markets', ah(async (_req, res) => res.json(await Market.find().sort({ sortOrder: 1, openTime: 1, name: 1 }))));
+r.post('/markets', ah(async (req, res) => {
+  const body = marketBody(req.body);
+  if (toMin(body.openTime) >= toMin(body.closeTime)) throw httpError(400, 'Close time must be after open time.');
+  const m = await Market.create(body);
+  logActivity(who(req), 'Created market', m.name, `${m.openTime}–${m.closeTime}`);
+  res.status(201).json(m);
+}));
+r.patch('/markets/:id', ah(async (req, res) => {
+  const m = await Market.findById(oid(req.params.id, 'Market'));
+  if (!m) throw httpError(404, 'Market not found.');
+  Object.assign(m, marketBody(req.body, true));
+  if (toMin(m.openTime) >= toMin(m.closeTime)) throw httpError(400, 'Close time must be after open time.');
+  await m.save();
+  logActivity(who(req), 'Updated market', m.name, JSON.stringify(req.body).slice(0, 200));
+  res.json(m);
+}));
+r.delete('/markets/:id', ah(async (req, res) => {
+  const m = await Market.findById(oid(req.params.id, 'Market'));
+  if (!m) throw httpError(404, 'Market not found.');
+  if (await Result.exists({ marketId: m._id })) throw httpError(409, 'This market has result history. Deactivate it instead of deleting.');
+  await m.deleteOne();
+  logActivity(who(req), 'Deleted market', m.name);
+  res.json({ ok: true });
+}));
+
+// ---- results ---------------------------------------------------------------
+const rawResult = (x, now) => x && ({
+  id: String(x._id), date: x.marketDate,
+  openPanna: x.openPanna || null, openAnk: x.openPanna ? ankOf(x.openPanna) : null, openAt: x.openAt || null, openLive: !!x.openPanna && (!x.openAt || x.openAt <= now),
+  closePanna: x.closePanna || null, closeAnk: x.closePanna ? ankOf(x.closePanna) : null, closeAt: x.closeAt || null, closeLive: !!x.closePanna && (!x.closeAt || x.closeAt <= now),
+  text: visibleResult(x, now)?.text || null, updatedAt: x.updatedAt, history: x.history,
+});
+
+r.get('/results', ah(async (req, res) => {
+  const now = new Date();
+  const date = DATE.test(req.query.date || '') ? req.query.date : dateKey(now);
+  const markets = await Market.find().sort({ active: -1, sortOrder: 1, openTime: 1 });
+  const results = await Result.find({ marketDate: date });
+  const byMarket = new Map(results.map((x) => [String(x.marketId), x]));
+  res.json({ date, today: dateKey(now), rows: markets.map((m) => ({ market: { id: String(m._id), name: m.name, openTime: m.openTime, closeTime: m.closeTime, active: m.active }, result: rawResult(byMarket.get(String(m._id)), now) })) });
+}));
+
+r.get('/results/history', ah(async (req, res) => {
+  const now = new Date();
+  const m = await Market.findById(oid(req.query.marketId, 'Market'));
+  if (!m) throw httpError(404, 'Market not found.');
+  const limit = Math.min(Number(req.query.limit) || 60, 400);
+  const rows = await Result.find({ marketId: m._id }).sort({ marketDate: -1 }).limit(limit);
+  res.json({ market: { id: String(m._id), name: m.name }, rows: rows.map((x) => rawResult(x, now)) });
+}));
+
+r.put('/results', ah(async (req, res) => {
+  const now = new Date();
+  const today = dateKey(now);
+  const { marketId, half } = req.body;
+  const date = req.body.date || today;
+  const panna = String(req.body.panna || '');
+  if (!DATE.test(date) || date > today) throw httpError(400, 'Choose today or a past date.');
+  if (!['open', 'close'].includes(half)) throw httpError(400, 'Choose open or close.');
+  if (!isValidPanna(panna)) throw httpError(400, 'Invalid panna. Use 3 digits in ascending order where 0 counts as 10 (e.g. 128, 190, 550).');
+  const market = await Market.findById(oid(marketId, 'Market'));
+  if (!market) throw httpError(404, 'Market not found.');
+  const publishAt = parsePublishAt(req.body.publishAt);
+  if (publishAt && date !== today) throw httpError(400, 'Only today\'s results can be scheduled.');
+
+  let doc = await Result.findOne({ marketId: market._id, marketDate: date });
+  if (half === 'close' && !doc?.openPanna) throw httpError(400, 'Publish the open result first.');
+  if (!doc) doc = new Result({ marketId: market._id, marketDate: date });
+  const prev = doc[`${half}Panna`];
+  const backfill = date < today;
+  doc[`${half}Panna`] = panna;
+  doc[`${half}At`] = publishAt;
+  if (half === 'close' && publishAt && doc.openAt && publishAt < doc.openAt) doc.closeAt = doc.openAt;
+  // Past dates are history entries: never push notifications for them.
+  if (backfill) { doc.openNotified = true; doc.closeNotified = true; }
+  else if (prev !== panna) doc[`${half}Notified`] = false;
+  doc.publishedBy = who(req);
+  doc.history.push({ at: now, by: who(req), action: prev ? 'edit' : 'publish', half, value: panna });
+  await doc.save();
+
+  const label = `${market.name} ${date} ${half}`;
+  logActivity(who(req), prev ? 'Edited result' : publishAt ? 'Scheduled result' : 'Published result', label, `${prev ? `${prev} → ` : ''}${panna}${publishAt ? ` at ${publishAt.toISOString()}` : ''}`);
+  if (!backfill && !publishAt) {
+    if (prev && prev !== panna) {
+      await Result.updateOne({ _id: doc._id }, { [`${half}Notified`]: true });
+      const v = visibleResult(await Result.findById(doc._id), now);
+      await notify({ title: `${market.name} result corrected`, body: `Updated result: ${v?.text}`, type: 'result', marketId: market._id, createdBy: who(req) });
+    } else await notifyDueResults(now);
+  }
+  res.json(rawResult(await Result.findById(doc._id), new Date()));
+}));
+
+r.delete('/results/:id/:half', ah(async (req, res) => {
+  const doc = await Result.findById(oid(req.params.id, 'Result'));
+  if (!doc) throw httpError(404, 'Result not found.');
+  const { half } = req.params;
+  if (half === 'open' && doc.closePanna) throw httpError(400, 'Remove the close result first.');
+  if (!['open', 'close'].includes(half)) throw httpError(400, 'Invalid half.');
+  const prev = doc[`${half}Panna`];
+  doc[`${half}Panna`] = undefined; doc[`${half}At`] = undefined; doc[`${half}Notified`] = false;
+  doc.history.push({ at: new Date(), by: who(req), action: 'remove', half, value: prev });
+  if (!doc.openPanna && !doc.closePanna) await doc.deleteOne(); else await doc.save();
+  const m = await Market.findById(doc.marketId);
+  logActivity(who(req), 'Removed result', `${m?.name} ${doc.marketDate} ${half}`, prev);
+  res.json({ ok: true });
+}));
+
+// Bulk history import: one "YYYY-MM-DD,123-45-678" per line, past dates only, never overwrites.
+r.post('/results/import', ah(async (req, res) => {
+  const market = await Market.findById(oid(req.body.marketId, 'Market'));
+  if (!market) throw httpError(404, 'Market not found.');
+  const today = dateKey(new Date());
+  const lines = String(req.body.rows || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 1000);
+  const errors = []; let added = 0, skipped = 0;
+  for (const [i, line] of lines.entries()) {
+    const m = line.match(/^(\d{4}-\d{2}-\d{2})\s*[,;\s]\s*(\d{3})-(\d{2})-(\d{3})$/);
+    if (!m) { errors.push(`Line ${i + 1}: format must be YYYY-MM-DD,123-45-678`); continue; }
+    const [, date, open, jodi, close] = m;
+    if (date >= today) { errors.push(`Line ${i + 1}: only past dates can be imported`); continue; }
+    if (!isValidPanna(open) || !isValidPanna(close) || !isValidJodi(jodi) || `${ankOf(open)}${ankOf(close)}` !== jodi) { errors.push(`Line ${i + 1}: panna/jodi do not match`); continue; }
+    const r0 = await Result.updateOne({ marketId: market._id, marketDate: date }, { $setOnInsert: { openPanna: open, closePanna: close, openNotified: true, closeNotified: true, publishedBy: who(req), history: [{ at: new Date(), by: who(req), action: 'import', half: 'both', value: `${open}-${jodi}-${close}` }] } }, { upsert: true });
+    if (r0.upsertedCount) added++; else skipped++;
+  }
+  logActivity(who(req), 'Imported history', market.name, `${added} added, ${skipped} skipped, ${errors.length} errors`);
+  res.json({ added, skipped, errors: errors.slice(0, 50) });
+}));
+
+// ---- starline / jackpot ------------------------------------------------------
+r.get('/slots', ah(async (req, res) => {
+  const kind = req.query.kind === 'jackpot' ? 'jackpot' : 'starline';
+  const now = new Date();
+  const date = DATE.test(req.query.date || '') ? req.query.date : dateKey(now);
+  const s = await getSettings();
+  const rows = await SlotResult.find({ kind, date });
+  const byTime = new Map(rows.map((x) => [x.time, x]));
+  const times = [...new Set([...s[kind].times, ...rows.map((x) => x.time)])].sort();
+  res.json({ kind, date, name: s[kind].name, rows: times.map((time) => { const x = byTime.get(time); return { time, id: x ? String(x._id) : null, value: x?.value || null, publishAt: x?.publishAt || null, live: !!x && (!x.publishAt || x.publishAt <= now) }; }) });
+}));
+r.put('/slots', ah(async (req, res) => {
+  const kind = req.body.kind;
+  if (!['starline', 'jackpot'].includes(kind)) throw httpError(400, 'Invalid game.');
+  const today = dateKey(new Date());
+  const date = req.body.date || today;
+  if (!DATE.test(date) || date > today) throw httpError(400, 'Choose today or a past date.');
+  if (!TIME.test(req.body.time || '')) throw httpError(400, 'Invalid time.');
+  const value = String(req.body.value || '');
+  if (kind === 'starline' ? !isValidPanna(value) : !isValidJodi(value)) throw httpError(400, kind === 'starline' ? 'Enter a valid 3-digit panna.' : 'Enter a 2-digit jodi.');
+  const publishAt = parsePublishAt(req.body.publishAt);
+  const doc = await SlotResult.findOneAndUpdate({ kind, date, time: req.body.time }, { value, publishAt, publishedBy: who(req) }, { upsert: true, new: true, runValidators: true });
+  logActivity(who(req), `Published ${kind}`, `${date} ${req.body.time}`, value);
+  res.json(doc);
+}));
+r.delete('/slots/:id', ah(async (req, res) => {
+  const doc = await SlotResult.findByIdAndDelete(oid(req.params.id));
+  if (!doc) throw httpError(404, 'Not found.');
+  logActivity(who(req), `Removed ${doc.kind}`, `${doc.date} ${doc.time}`, doc.value);
+  res.json({ ok: true });
+}));
+
+// ---- notifications -----------------------------------------------------------
+r.get('/notifications', ah(async (_req, res) => res.json(await Notification.find().sort({ createdAt: -1 }).limit(100))));
+r.post('/notifications', ah(async (req, res) => {
+  const title = str(req.body.title, 120), body = str(req.body.body, 500);
+  const type = ['announce', 'market', 'result'].includes(req.body.type) ? req.body.type : 'announce';
+  if (title.length < 3 || body.length < 3) throw httpError(400, 'Enter a title and message.');
+  const n = await notify({ title, body, type, createdBy: who(req) });
+  logActivity(who(req), 'Sent notification', title);
+  res.status(201).json(n);
+}));
+r.delete('/notifications/:id', ah(async (req, res) => {
+  const n = await Notification.findByIdAndDelete(oid(req.params.id));
+  if (!n) throw httpError(404, 'Not found.');
+  logActivity(who(req), 'Deleted notification', n.title);
+  res.json({ ok: true });
+}));
+
+// ---- settings ----------------------------------------------------------------
+r.get('/settings', ah(async (_req, res) => res.json(await getSettings())));
+r.put('/settings', ah(async (req, res) => {
+  const s = await getSettings();
+  const b = req.body;
+  if (b.appName !== undefined) { const n = str(b.appName, 40); if (n.length < 2) throw httpError(400, 'App name is too short.'); s.appName = n; }
+  for (const k of ['tagline', 'announcement', 'about', 'disclaimer']) if (b[k] !== undefined) s[k] = str(b[k], k === 'announcement' ? 400 : 2000);
+  if (b.contacts) for (const k of ['whatsapp', 'phone', 'email', 'hours']) if (b.contacts[k] !== undefined) s.contacts[k] = str(b.contacts[k], 80);
+  if (Array.isArray(b.faqs)) s.faqs = b.faqs.slice(0, 30).map((f) => ({ q: str(f.q, 200), a: str(f.a, 1000) })).filter((f) => f.q && f.a);
+  if (Array.isArray(b.banners)) s.banners = b.banners.slice(0, 10).map((x) => ({ title: str(x.title, 80), imageUrl: str(x.imageUrl, 500), link: str(x.link, 500), active: x.active !== false })).filter((x) => /^https:\/\//.test(x.imageUrl));
+  for (const kind of ['starline', 'jackpot']) {
+    const g = b[kind]; if (!g) continue;
+    if (g.name !== undefined) s[kind].name = str(g.name, 40) || s[kind].name;
+    if (g.enabled !== undefined) s[kind].enabled = !!g.enabled;
+    if (Array.isArray(g.times)) { const bad = g.times.find((t) => !TIME.test(t)); if (bad) throw httpError(400, `Invalid time "${bad}" — use HH:MM.`); s[kind].times = [...new Set(g.times)].sort(); }
+  }
+  await s.save();
+  logActivity(who(req), 'Updated settings', Object.keys(b).join(', '));
+  res.json(s);
+}));
+
+// ---- users -------------------------------------------------------------------
+r.get('/users', ah(async (req, res) => {
+  const q = str(req.query.q, 40);
+  const filter = q ? { $or: [{ phone: { $regex: q.replace(/\D/g, '') || '^$' } }, { name: { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } }] } : {};
+  if (req.query.status === 'active') filter.active = true;
+  if (req.query.status === 'disabled') filter.active = false;
+  const page = Math.max(1, Number(req.query.page) || 1), limit = 25;
+  const [total, items] = await Promise.all([User.countDocuments(filter), User.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit)]);
+  res.json({ total, page, pages: Math.max(1, Math.ceil(total / limit)), items: items.map((u) => ({ ...cleanUser(u), lastSeenAt: u.lastSeenAt, devices: u.pushTokens.length })) });
+}));
+r.get('/users/:id', ah(async (req, res) => {
+  const u = await User.findById(oid(req.params.id, 'User'));
+  if (!u) throw httpError(404, 'User not found.');
+  res.json({ user: { ...cleanUser(u), lastSeenAt: u.lastSeenAt, devices: u.pushTokens.length }, tickets: await Ticket.find({ userId: u._id }).sort({ createdAt: -1 }).limit(20) });
+}));
+r.patch('/users/:id', ah(async (req, res) => {
+  const u = await User.findById(oid(req.params.id, 'User'));
+  if (!u) throw httpError(404, 'User not found.');
+  if (typeof req.body.active === 'boolean' && req.body.active !== u.active) {
+    u.active = req.body.active;
+    if (!u.active) { u.tokenVersion = (u.tokenVersion || 0) + 1; u.pushTokens = []; }
+    logActivity(who(req), u.active ? 'Enabled user' : 'Disabled user', `${u.name} (${u.phone})`);
+  }
+  await u.save();
+  res.json(cleanUser(u));
+}));
+
+// ---- support tickets -----------------------------------------------------------
+r.get('/tickets', ah(async (req, res) => {
+  const filter = ['open', 'answered', 'closed'].includes(req.query.status) ? { status: req.query.status } : {};
+  res.json(await Ticket.find(filter).populate('userId', 'name phone').sort({ createdAt: -1 }).limit(200));
+}));
+r.patch('/tickets/:id', ah(async (req, res) => {
+  const t = await Ticket.findById(oid(req.params.id, 'Ticket'));
+  if (!t) throw httpError(404, 'Ticket not found.');
+  if (req.body.reply !== undefined) { const reply = str(req.body.reply, 1000); if (reply.length < 2) throw httpError(400, 'Write a reply.'); t.reply = reply; t.repliedAt = new Date(); t.status = 'answered'; }
+  if (['open', 'answered', 'closed'].includes(req.body.status)) t.status = req.body.status;
+  await t.save();
+  logActivity(who(req), 'Updated ticket', String(t._id), t.status);
+  res.json(await t.populate('userId', 'name phone'));
+}));
+
+// ---- activity ----------------------------------------------------------------
+r.get('/activity', ah(async (req, res) => res.json(await Activity.find().sort({ createdAt: -1 }).limit(Math.min(Number(req.query.limit) || 100, 500)))));
+
+export default r;
