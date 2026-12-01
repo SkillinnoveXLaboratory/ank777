@@ -68,4 +68,9 @@ app.post('/api/admin/results', adminAuth, async (req, res, next) => { const sess
 app.use((err, _req, res, _next) => { if (err?.code === 11000) return res.status(409).json({ error: 'A record with that value already exists.' }); console.error(err); res.status(err.status || 500).json({ error: err.message || 'Unexpected server error.' }); });
 
 export { app, pointRules, validValue, matches };
-if (process.env.NODE_ENV !== 'test') mongoose.connect(process.env.MONGODB_URI).then(() => app.listen(process.env.PORT || 4000, () => console.log(`MatkaInfoDemo API running on ${process.env.PORT || 4000}`))).catch((e) => { console.error('MongoDB connection failed:', e.message); process.exit(1); });
+if (process.env.NODE_ENV !== 'test') {
+  const port = Number(process.env.PORT || 4000);
+  mongoose.connect(process.env.MONGODB_URI)
+    .then(() => app.listen(port, '0.0.0.0', () => console.log(`MatkaInfoDemo API running on ${port}`)))
+    .catch((e) => { console.error('MongoDB connection failed:', e.message); process.exit(1); });
+}
