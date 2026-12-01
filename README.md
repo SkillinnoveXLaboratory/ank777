@@ -1,4 +1,4 @@
-# MatkaInfoDemo — simulated-points platform
+# Ank777 — simulated-points platform
 
 This workspace contains a mobile Expo client, an administrator dashboard, and a
 Node.js/MongoDB API. It is **simulated-points only**: no payments, deposits,
@@ -6,7 +6,7 @@ withdrawals, or real-money value are implemented.
 
 ## Components
 
-- `MatkaInfoDemo/` — Expo mobile client.
+- `MatkaInfoDemo/` — Ank777 Expo mobile client.
 - `admin_panel/` — Vite administrator console.
 - `Server/` — Express + MongoDB API.
 

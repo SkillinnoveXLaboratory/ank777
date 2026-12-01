@@ -1,4 +1,4 @@
-# MatkaInfoDemo implementation contract
+# Ank777 implementation contract
 
 ## Product boundary
 
@@ -8,7 +8,7 @@ value and may only be granted or adjusted by the administrator for demonstration
 
 ## Workspace layout
 
-- `MatkaInfoDemo/` — Expo mobile client.
+- `MatkaInfoDemo/` — Ank777 Expo mobile client.
 - `admin_panel/` — browser-based administrator console.
 - `Server/` — Node.js/Express/MongoDB API.
 - `.env` — deployment-only configuration; never commit this file.
