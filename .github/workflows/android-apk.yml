@@ -67,15 +67,22 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          echo "Decoding keystore…"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$RUNNER_TEMP/release.jks"
+          echo "Keystore size: $(stat -c %s "$RUNNER_TEMP/release.jks") bytes"
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "Using build-tools: $BT"
           IN=android/app/build/outputs/apk/release/app-release.apk
           OUT="$RUNNER_TEMP/ank777-v$(node -p "require('./app.json').expo.version")-${GITHUB_RUN_NUMBER}.apk"
+          echo "Aligning…"
           "$BT/zipalign" -f -p 4 "$IN" "$RUNNER_TEMP/aligned.apk"
+          echo "Signing…"
           "$BT/apksigner" sign --ks "$RUNNER_TEMP/release.jks" --ks-key-alias "$KEY_ALIAS" \
             --ks-pass env:KS_PASS --key-pass env:KEY_PASS --out "$OUT" "$RUNNER_TEMP/aligned.apk"
-          "$BT/apksigner" verify --print-certs "$OUT" | grep -E "Signer #1 certificate (DN|SHA-256)"
           rm -f "$RUNNER_TEMP/release.jks"
+          echo "Verifying…"
+          "$BT/apksigner" verify "$OUT"
+          "$BT/apksigner" verify --print-certs "$OUT" | grep -iE "certificate (DN|SHA-256 digest)" || true
           echo "APK_PATH=$OUT" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
