@@ -1,11 +1,12 @@
 import mongoose from 'mongoose';
 import { Market, Result, User } from './models.js';
 import { dateKey, visibleResult } from './results.js';
-import { cost, games, currentRound, reachedCutoff, runningDay, validPick, winningValue } from './practice-rules.js';
+import { cost, games, currentRound, motorCoverage, reachedCutoff, runningDay, sortMotorDigits, validPick, winningValue } from './practice-rules.js';
 import { httpError } from './services.js';
 
 const { Schema, model } = mongoose;
 const ref = Schema.Types.ObjectId;
+const walletLimit = 1_000_000_000;
 const roundSchema = new Schema({
   marketId: ref, date: String, openTime: String, closeTime: String, days: [Number],
   count: { type: Number, default: 0 }, voided: { type: Boolean, default: false },
@@ -15,6 +16,7 @@ roundSchema.index({ marketId: 1, date: 1 }, { unique: true });
 const entrySchema = new Schema({
   roundId: { type: ref, index: true }, userId: ref, marketId: ref, marketName: String,
   date: String, game: String, half: String, value: String, requestId: String,
+  coverage: { type: [String], default: undefined }, winningPick: String,
   cost: Number, award: Number, credited: { type: Number, default: 0 },
   status: { type: String, default: 'pending', index: true },
 }, { timestamps: true });
@@ -48,7 +50,7 @@ export function withMarket(id, fn) {
 
 export async function changePoints(userId, delta, fields, session, minimum = -Infinity) {
   const user = await User.updateOne(
-    { _id: userId, ...(fields.kind === 'entry' ? { active: true } : {}) },
+    { _id: userId, ...(['entry', 'top_up'].includes(fields.kind) ? { active: true } : {}) },
     { $inc: { practiceRevision: 1 } }, { session, timestamps: false },
   );
   if (!user.matchedCount) throw httpError(409, 'Account unavailable.');
@@ -56,7 +58,7 @@ export async function changePoints(userId, delta, fields, session, minimum = -In
   await Wallet.updateOne({ _id: userId }, { $setOnInsert: { balance: 0 } }, { upsert: true, session });
   const wallet = await Wallet.findOneAndUpdate({
     _id: userId,
-    balance: { $gte: Math.max(minimum, -1_000_000_000 - delta), $lte: 1_000_000_000 - delta },
+    balance: { $gte: Math.max(minimum, -walletLimit - delta), $lte: walletLimit - delta },
   }, { $inc: { balance: delta } }, { new: true, session });
   if (!wallet) throw httpError(409, 'Insufficient points or wallet limit exceeded.');
   const [row] = await Ledger.create([{ userId, delta, balance: wallet.balance, ...fields }], { session });
@@ -71,6 +73,20 @@ export async function walletPage(userId, cursor) {
   return { balance: wallet?.balance ?? 0, rows: rows.slice(0, 50), next: rows.length > 50 ? String(rows[49]._id) : null };
 }
 
+export async function addPracticePoints(userId, { points, requestId } = {}) {
+  if (!Number.isSafeInteger(points) || points < 1 || points > walletLimit || !validRequest(requestId)) {
+    throw httpError(400, 'Enter a whole number from 1 to 1,000,000,000 points and a valid request ID.');
+  }
+  return mongoose.connection.transaction(async (session) => {
+    const existing = await Ledger.findOne({ userId, requestId }).session(session);
+    if (existing) {
+      if (existing.kind !== 'top_up' || existing.delta !== points) throw httpError(409, 'This points request ID was already used.');
+      return existing;
+    }
+    return changePoints(userId, points, { kind: 'top_up', reason: 'Added from Practice Wallet', requestId }, session);
+  });
+}
+
 export async function adjustPoints(userId, body, actor) {
   const { delta, requestId } = body;
   const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
@@ -81,7 +97,7 @@ export async function adjustPoints(userId, body, actor) {
     if (!user.matchedCount) throw httpError(404, 'User not found.');
     const existing = await Ledger.findOne({ userId, requestId }).session(session);
     if (existing) {
-      if (existing.delta !== delta || existing.reason !== reason) throw httpError(409, 'Adjustment ID already used.');
+      if (existing.kind !== 'adjustment' || existing.delta !== delta || existing.reason !== reason) throw httpError(409, 'Adjustment ID already used.');
       return existing;
     }
     return changePoints(userId, delta, { kind: 'adjustment', actor, reason, requestId }, session, delta < 0 ? -delta : -Infinity);
@@ -102,10 +118,14 @@ export async function offer(market, now = new Date(), session = null) {
 }
 
 export async function placeEntry(userId, body) {
-  const { marketId, requestId, date, game, half, value } = body;
-  if (!validId(marketId) || !validRequest(requestId) || !validDate(date) || !validPick(game, half, value)) {
+  const { marketId, requestId, date, game, half } = body;
+  if (!validId(marketId) || !validRequest(requestId) || !validDate(date) || !validPick(game, half, body.value)) {
     throw httpError(400, 'Invalid market, session or selection.');
   }
+  const rule = games[game];
+  const value = rule.motor ? sortMotorDigits(body.value) : body.value;
+  const coverage = rule.motor ? motorCoverage(game, value) : undefined;
+  const totalCost = cost * (coverage?.length ?? 1);
   return withMarket(marketId, async (market, session) => {
     const existing = await Entry.findOne({ userId, requestId }).session(session);
     if (existing) {
@@ -124,9 +144,9 @@ export async function placeEntry(userId, body) {
     await round.save({ session });
     const [entry] = await Entry.create([{
       roundId: round._id, userId, marketId, marketName: market.name, date, game, half, value,
-      requestId, cost, award: games[game].award,
+      requestId, coverage, cost: totalCost, award: rule.award,
     }], { session });
-    await changePoints(userId, -cost, { kind: 'entry', entryId: entry._id, reason: market.name }, session, cost);
+    await changePoints(userId, -totalCost, { kind: 'entry', entryId: entry._id, reason: market.name }, session, totalCost);
     return entry;
   });
 }
@@ -153,9 +173,11 @@ export async function settleRound(roundId, now = new Date()) {
     if (!result) return;
     const pending = await Entry.find({ roundId, status: 'pending', ...(!result.complete ? { half: 'open' } : {}) }).session(session);
     for (const entry of pending) {
-      const won = winningValue(entry, result) === entry.value;
+      const published = winningValue(entry, result);
+      const won = entry.coverage ? entry.coverage.includes(published) : published === entry.value;
       entry.status = won ? 'won' : 'lost';
       if (won) {
+        if (entry.coverage) entry.winningPick = published;
         entry.credited = entry.award;
         await changePoints(entry.userId, entry.award, { kind: 'win', entryId: entry._id, reason: entry.marketName }, session);
       }

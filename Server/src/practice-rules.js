@@ -7,11 +7,31 @@ export const games = {
   single: { label: 'Single Panna', digits: 3, distinct: 3, award: 1500 },
   double: { label: 'Double Panna', digits: 3, distinct: 2, award: 3000 },
   triple: { label: 'Triple Panna', digits: 3, distinct: 1, award: 9000 },
+  sp_motor: { label: 'SP Motor', digits: 10, minDigits: 3, motor: 'single', award: 1500 },
+  dp_motor: { label: 'DP Motor', digits: 10, minDigits: 2, motor: 'double', award: 3000 },
   half_open: { label: 'Half Sangam · Open Ank', digits: 4, award: 10000, paired: true },
   half_close: { label: 'Half Sangam · Close Ank', digits: 4, award: 10000, paired: true },
   full: { label: 'Full Sangam', digits: 6, award: 100000, paired: true },
 };
 export const cost = 10;
+
+const pannaOrder = [...'1234567890'];
+export const pannas = { single: [], double: [], triple: [] };
+for (const [i, first] of pannaOrder.entries()) {
+  for (const [j, second] of pannaOrder.entries()) {
+    if (j < i) continue;
+    for (const third of pannaOrder.slice(j)) {
+      const value = first + second + third;
+      const kind = ['triple', 'double', 'single'][new Set(value).size - 1];
+      pannas[kind].push(value);
+    }
+  }
+}
+
+export const sortMotorDigits = (value) => [...value].sort().join('');
+export const motorCoverage = (game, value) => pannas[games[game].motor]
+  .filter((panna) => [...panna].every((digit) => value.includes(digit)));
+
 export function reachedCutoff(m, date, half, now) {
   const day = half === 'close' && overnight(m) ? addDays(date, 1) : date;
   const today = dateKey(now);
@@ -20,7 +40,13 @@ export function reachedCutoff(m, date, half, now) {
 
 export function validPick(game, half, value) {
   if (!Object.hasOwn(games, game)) return false;
-  if (typeof value !== 'string' || !/^\d+$/.test(value) || value.length !== games[game].digits) return false;
+  const rule = games[game];
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) return false;
+  if (rule.motor) {
+    return ['open', 'close'].includes(half) && value.length >= rule.minDigits
+      && value.length <= rule.digits && new Set(value).size === value.length;
+  }
+  if (value.length !== rule.digits) return false;
   if (game === 'jodi' || games[game].paired) {
     if (half !== 'both') return false;
     if (game === 'half_open') return isValidPanna(value.slice(1));
@@ -29,7 +55,7 @@ export function validPick(game, half, value) {
     return true;
   }
   if (!['open', 'close'].includes(half)) return false;
-  return game === 'ank' || (isValidPanna(value) && new Set(value).size === games[game].distinct);
+  return game === 'ank' || (isValidPanna(value) && new Set(value).size === rule.distinct);
 }
 
 export function winningValue(entry, result) {

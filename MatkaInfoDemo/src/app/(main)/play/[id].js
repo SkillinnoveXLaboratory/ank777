@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Btn, Card, Chips, ErrorText, Field, Header, Segmented, StateView, Txt } from '../../../components/ui';
+import { Btn, Card, ErrorText, Header, Segmented, StateView, Txt } from '../../../components/ui';
+import { PracticeGameGrid, PracticeNumberPicker } from '../../../components/PracticePicker';
 import { api } from '../../../lib/api';
 import { fmt12, fmtDay, fmtLong, useApi } from '../../../lib/format';
 import { useSession } from '../../../lib/session';
@@ -14,19 +15,34 @@ const gameHelp = {
   single: 'Enter three different digits in order, with zero last. Example 128 or 190.',
   double: 'Enter three ordered digits with exactly one repeated pair. Example 550.',
   triple: 'Enter three identical digits. Example 777 or 000.',
+  sp_motor: 'Choose at least three different digits to generate Single Pannas.',
+  dp_motor: 'Choose at least two different digits to generate Double Pannas.',
   half_open: 'Enter Open Ank followed by Close Panna. Example 6550 means 6 + 550.',
   half_close: 'Enter Open Panna followed by Close Ank. Example 1230 means 123 + 0.',
   full: 'Enter Open Panna followed by Close Panna. Example 123550 means 123 + 550.',
 };
 
+function validNumber(game, rule, value, pannas) {
+  if (!rule || !/^\d+$/.test(value)) return false;
+  if (rule.motor) return value.length >= rule.minDigits && value.length <= rule.digits && new Set(value).size === value.length;
+  if (value.length !== rule.digits) return false;
+  if (!pannas) return true;
+  if (rule.distinct) return pannas[game].includes(value);
+  const isPanna = (number) => Object.values(pannas).some((type) => type.includes(number));
+  if (game === 'half_open') return isPanna(value.slice(1));
+  if (game === 'half_close') return isPanna(value.slice(0, 3));
+  if (game === 'full') return isPanna(value.slice(0, 3)) && isPanna(value.slice(3));
+  return true;
+}
+
 export default function Practice() {
   const { id } = useLocalSearchParams();
-  const { user } = useSession();
+  const { user, token } = useSession();
   const key = `play-${user?.id}-${id}`;
   const offer = useApi(`/play/markets/${id}`, { pollMs: 15_000 });
   const wallet = useApi('/play/wallet', { pollMs: 30_000 });
   const [game, setGame] = useState('ank');
-  const [half, setHalf] = useState('open');
+  const [half, setHalf] = useState(null);
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -34,6 +50,8 @@ export default function Practice() {
   const [restoredKey, setRestoredKey] = useState('');
   const [busy, setBusy] = useState(false);
   const sending = useRef(false);
+  const scroll = useRef(null);
+  const pickerTop = useRef(null);
   useEffect(() => {
     let current = true;
     getItem(key).then((saved) => {
@@ -46,9 +64,20 @@ export default function Practice() {
 
   const data = offer.data;
   const rule = data?.games[game];
-  const session = game === 'jodi' || rule?.paired ? 'both' : half;
+  const session = game === 'jodi' || rule?.paired ? 'both' : (half || (data?.close && !data?.open ? 'close' : 'open'));
+  const valid = validNumber(game, rule, value, data?.pannas);
+  const coverage = rule?.motor && valid ? data.pannas[rule.motor].filter((number) => [...number].every((digit) => value.includes(digit))) : [];
+  const entryCost = rule?.motor ? data.cost * coverage.length : data?.cost;
+  const canSubmit = restoredKey === key && data?.[session] && valid && entryCost > 0
+    && !!wallet.data && wallet.data.balance >= entryCost;
+  const changeValue = (next) => { setValue(next); setError(''); setMessage(''); };
+  const changeGame = (next) => { if (next !== game) { setGame(next); changeValue(''); } };
+  const openPicker = (next) => {
+    changeGame(next);
+    if (pickerTop.current !== null) scroll.current?.scrollTo({ y: Math.max(0, pickerTop.current - 12), animated: true });
+  };
   const submit = async () => {
-    if (sending.current) return;
+    if (sending.current || restoredKey !== key || (!pending && !canSubmit)) return;
     const body = pending || {
       marketId: id, date: data.date, game, half: session, value,
       requestId: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`,
@@ -60,7 +89,7 @@ export default function Practice() {
     setPending(body);
     await setItem(key, JSON.stringify(body));
     try {
-      const entry = await api('/play/entries', { method: 'POST', body });
+      const entry = await api('/play/entries', { method: 'POST', body, token });
       await removeItem(key);
       setPending(null);
       setValue('');
@@ -79,28 +108,60 @@ export default function Practice() {
   };
 
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, backgroundColor: C.bg }}>
       <Header title={data?.name || 'Practice'} right={<Btn title="Wallet" kind="outline" small onPress={() => router.push('/wallet')} />} />
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 12 }}>
+      <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 12 }}>
         <ErrorText>{error}</ErrorText>
         {!!message && <Txt w="semibold">{message}</Txt>}
         {pending && restoredKey === key && <Card><Txt>Check your entry for {pending.value} on {pending.date}. Retrying will use the same entry ID.</Txt><Btn title="Check or retry entry" loading={busy} onPress={submit} /></Card>}
         <StateView loading={offer.loading && !data} error={offer.error || wallet.error} onRetry={() => { offer.reload(); wallet.reload(); }} />
-        {data && !pending && (
-          <Card style={{ gap: 12 }}>
-            <Txt w="bold">Round {fmtLong(data.date)}</Txt>
-            <Txt size={S.sm} color={C.muted}>Open cutoff {fmt12(data.openTime)} · Close cutoff {fmt12(data.closeTime)}{data.closeDate && data.closeDate !== data.date ? ` on ${fmtDay(data.closeDate)}` : ''}</Txt>
-            <Txt w="semibold">Balance {wallet.data?.balance ?? '—'} pts</Txt>
-            <Chips options={Object.entries(data.games).map(([key, mode]) => [key, mode.label])} value={game} onChange={(next) => { setGame(next); setValue(''); setError(''); }} />
-            {session !== 'both' && <Segmented options={[[ 'open', 'Open' ], [ 'close', 'Close' ]]} value={half} onChange={setHalf} />}
-            <Txt size={S.sm}>{gameHelp[game]}</Txt>
-            <Field value={value} onChangeText={(text) => setValue(text.replace(/\D/g, '').slice(0, rule.digits))} keyboardType="number-pad" placeholder="Your selection" maxLength={rule.digits} accessibilityLabel="Your selection" />
-            <Txt size={S.sm}>Cost {data.cost} pts · Match credit {rule.award} pts{wallet.data ? ` · After entry ${wallet.data.balance - data.cost} pts` : ''}</Txt>
-            <Btn title={data[session] ? `Confirm entry · ${data.cost} pts` : 'Session closed'} loading={busy} disabled={restoredKey !== key || !data[session] || !wallet.data || wallet.data.balance < data.cost || value.length !== rule.digits} onPress={submit} />
-            {wallet.data && wallet.data.balance < data.cost && <Txt size={S.sm}>Insufficient demo points.</Txt>}
-          </Card>
+        {data && rule && !pending && (
+          <>
+            <Card style={{ gap: 6 }}>
+              <Txt w="bold">Round {fmtLong(data.date)}</Txt>
+              <Txt size={S.sm} color={C.sub}>Open cutoff {fmt12(data.openTime)} · Close cutoff {fmt12(data.closeTime)}{data.closeDate && data.closeDate !== data.date ? ` on ${fmtDay(data.closeDate)}` : ''}</Txt>
+              <Txt w="semibold">Balance {wallet.data?.balance?.toLocaleString() ?? '—'} demo pts</Txt>
+            </Card>
+            <Txt w="bold" size={S.md}>Choose a game</Txt>
+            <PracticeGameGrid games={data.games} selected={game} onChange={openPicker} />
+            <View onLayout={(event) => { pickerTop.current = event.nativeEvent.layout.y; }}>
+              <Card style={{ gap: 12 }}>
+                <Txt w="bold" size={S.md}>{rule.label}</Txt>
+                {session !== 'both' && <Segmented options={[[ 'open', 'Open' ], [ 'close', 'Close' ]]} value={session}
+                  onChange={(next) => { setHalf(next); setError(''); }} />}
+                {(game === 'half_open' || game === 'half_close') && (
+                  <Segmented options={[[ 'half_open', 'Open Ank' ], [ 'half_close', 'Close Ank' ]]} value={game} onChange={changeGame} />
+                )}
+                <Txt size={S.sm}>{gameHelp[game]}</Txt>
+                <PracticeNumberPicker key={game} game={game} rule={rule} value={value} onChange={changeValue} />
+                {!!value && <Txt size={S.sm} w="semibold">Selection {value}</Txt>}
+                {!!value && !valid && value.length >= (rule.minDigits ?? rule.digits) && (
+                  <ErrorText>Enter a valid number for {rule.label}.</ErrorText>
+                )}
+                {rule.motor && !!coverage.length && <MotorPreview key={value} coverage={coverage} unitCost={data.cost} />}
+                <Txt size={S.sm}>Match credit {rule.award.toLocaleString()} demo pts
+                  {wallet.data && entryCost > 0 ? ` · After entry ${(wallet.data.balance - entryCost).toLocaleString()} pts` : ''}
+                </Txt>
+                <Btn title={!data[session] ? 'Session closed' : entryCost > 0 ? `Confirm entry · ${entryCost.toLocaleString()} pts` : 'Confirm entry'}
+                  loading={busy} disabled={!canSubmit} onPress={submit} />
+                {wallet.data && entryCost > wallet.data.balance && <Txt size={S.sm}>Insufficient demo points.</Txt>}
+                <Txt size={S.xs} color={C.sub}>Administrators can review selections before choosing the practice result.</Txt>
+              </Card>
+            </View>
+          </>
         )}
       </ScrollView>
+    </View>
+  );
+}
+
+function MotorPreview({ coverage, unitCost }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <View style={{ gap: 6, padding: 12, borderRadius: 12, backgroundColor: C.amberSoft }}>
+      <Txt w="semibold" size={S.sm}>{coverage.length} Pannas × {unitCost} demo pts</Txt>
+      <Txt size={S.sm}>{(expanded ? coverage : coverage.slice(0, 12)).join(' · ')}</Txt>
+      {coverage.length > 12 && <Btn title={expanded ? 'Show fewer' : 'Show all Pannas'} small kind="outline" onPress={() => setExpanded(!expanded)} />}
     </View>
   );
 }

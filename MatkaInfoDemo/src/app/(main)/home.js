@@ -68,8 +68,13 @@ export default function Home() {
           <View style={[styles.bar, { width: 24 }]} /><View style={[styles.bar, { width: 16 }]} /><View style={[styles.bar, { width: 24 }]} />
         </Pressable>
         <Txt w="black" size={S.xl} style={{ flex: 1, letterSpacing: 0.3 }} numberOfLines={1}>{config?.appName || ''}</Txt>
+        <Pressable onPress={() => router.push('/wallet')} hitSlop={4} accessibilityRole="button" accessibilityLabel="Practice Wallet">
+          <LinearGradient colors={G.brand} style={styles.headerIcon}>
+            <Ionicons name="wallet-outline" size={21} color={C.ink} />
+          </LinearGradient>
+        </Pressable>
         <Pressable onPress={() => router.push('/notifications')} accessibilityLabel="Notifications">
-          <LinearGradient colors={G.brand} style={styles.bell}>
+          <LinearGradient colors={G.brand} style={styles.headerIcon}>
             <Ionicons name="notifications" size={21} color={C.ink} />
           </LinearGradient>
           {unread > 0 && <View style={styles.badge}><Txt w="bold" size={10} color="#fff" style={{ lineHeight: 13 }}>{unread > 9 ? '9+' : unread}</Txt></View>}
@@ -145,7 +150,7 @@ const styles = StyleSheet.create({
   top: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingBottom: 12, backgroundColor: '#fff', ...shadow(1), zIndex: 2 },
   burger: { gap: 5, paddingVertical: 4 },
   bar: { height: 3, borderRadius: 2, backgroundColor: C.ink },
-  bell: { width: 42, height: 42, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+  headerIcon: { width: 42, height: 42, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
   badge: { position: 'absolute', top: -6, right: -6, minWidth: 20, height: 20, borderRadius: 10, backgroundColor: C.red, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4, borderWidth: 2, borderColor: '#fff' },
   quick: { flexDirection: 'row', gap: 12, paddingHorizontal: 14, paddingTop: 14, backgroundColor: '#fff' },
   quickBtn: { height: 48, borderRadius: 24, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 7, paddingRight: 12, ...shadow(2) },

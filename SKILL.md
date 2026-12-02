@@ -8,8 +8,10 @@ Public statistics describe published results only.
 
 ## Simulated points and admin workflow
 
-1. In Users, open a user and grant or adjust points with a reason. New wallets start
-   at zero. The app shows balance, transaction history, and play history.
+1. New wallets start at zero. In Practice Wallet, players can add free demo points
+   using a preset (300, 500, 1,000 or 10,000) or a custom whole-point amount. The
+   wallet records each addition in transaction history. Admins can still adjust
+   points with a reason in Users. The app also shows each player's play history.
 2. In Markets, enable Practice for the selected market. An earlier close time means
    next day. Each round uses the market's start date and configured service timezone.
    Open, Jodi and Sangam entries stop at Open. Close entries stop at Close. Running days apply
@@ -20,6 +22,13 @@ Public statistics describe published results only.
    10 points. A match returns 90/900/1500/3000/9000 points respectively. Half Sangam
    combines Open Ank + Close Panna or Open Panna + Close Ank for 10,000 points.
    Full Sangam matches both Pannas for 100,000 points. These credits are demo rules.
+   SP Motor builds all Single Pannas from a pool of 3–10 distinct digits. DP Motor
+   builds all Double Pannas from a pool of 2–10 distinct digits. Each generated
+   Panna costs 10 points. One match credits the corresponding Single or Double Panna
+   award. The app previews all coverage and cost before confirmation.
+   In Games, select a game and add, edit, or delete number presets. Both Half Sangam
+   formats have their own lists. The app can browse and filter each list or enter a
+   valid custom number. Removing a preset hides it from the selector.
    Each market round accepts up to 200 entries so the entire round can be voided
    and refunded in one transaction.
    Starline and Jackpot retain their result displays.
@@ -27,8 +36,10 @@ Public statistics describe published results only.
    10 and Jodi is the two anks in order. Practice-enabled markets enforce their cutoff
    before a result becomes public. Scheduled results settle once visible. A transaction
    applies the status, credits, and ledger together. The server retries unsettled entries.
-5. Use Practice Report after Close and settlement to review totals by game, session,
-   and selection. Active entries and number totals remain hidden. If a played result
+5. Use the admin-only Practice Report before or after publishing to see all entries
+   and their point totals by game, session, and selection. The report shows unique
+   players and entry counts separately. The play screen tells participants that
+   administrators can see selections before publication. If a played result
    needs correction, void its entire round with a reason first. The server reverses
    credits, refunds costs, and records an audit trail atomically. A reversal may leave
    a negative balance if credited points were spent. No new entries can use that balance.

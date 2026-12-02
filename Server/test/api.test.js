@@ -209,7 +209,10 @@ test('practice wallet, all game types, overnight settlement, and audited void', 
   const marketId = created.body._id;
   const entry = (game, half, value, key) => ({ marketId, date, game, half, value, requestId: `practice-test-key-${key}` });
   const publish = (half, panna, publishAt) => admin('results', 'PUT', { marketId, date, half, panna, publishAt });
-  const report = () => admin(`practice/report?marketId=${marketId}&date=${date}`);
+  const reportPath = `practice/report?marketId=${marketId}&date=${date}`;
+  const report = () => admin(reportPath);
+  assert.equal((await report()).body.state, 'empty');
+  assert.equal((await call(`/api/admin/${reportPath}`, { token: credentials.body.token })).status, 401);
   assert.equal((await play('wallet')).body.balance, 0);
   assert.equal((await play('entries', 'POST', entry('ank', 'open', '6', 0))).status, 409);
   const grant = { delta: 100, reason: 'Fixture points', requestId: 'practice-grant-key-1' };
@@ -232,7 +235,25 @@ test('practice wallet, all game types, overnight settlement, and audited void', 
   const contention = await Promise.all([6, 7, 8].map((key) => play('entries', 'POST', entry('ank', 'close', '0', key))));
   assert.deepEqual(contention.map((row) => row.status).sort(), [201, 201, 409]);
   assert.equal((await admin(`markets/${marketId}`, 'PATCH', { closeTime: '02:00' })).status, 409);
-  assert.deepEqual((await report()).body.rows, []);
+  const player2 = await User.create({
+    name: 'Practice Tester', phone: '9123456781', passwordHash: (await User.findById(userId)).passwordHash,
+  });
+  const player2Login = await call('/api/auth/login', { method: 'POST', body: { phone: player2.phone, password: 'newsecret1' } });
+  assert.equal(player2Login.status, 200);
+  assert.equal((await admin(`practice/wallet/${player2.id}`, 'POST', grant)).status, 200);
+  assert.equal((await call('/api/play/entries', {
+    token: player2Login.body.token, method: 'POST', body: entry('ank', 'open', '6', 21),
+  })).status, 201);
+  const live = (await report()).body;
+  assert.equal(live.state, 'open');
+  assert.deepEqual(live.totals, { players: 2, count: 11, points: 110, pending: 11, voided: 0 });
+  assert.equal(live.entries.length, 11);
+  assert.ok(live.entries.every((row) => row.status === 'pending' && !('userId' in row) && !('requestId' in row)));
+  const openSix = live.rows.find((row) => row._id.game === 'ank' && row._id.half === 'open');
+  assert.deepEqual(openSix, { _id: { game: 'ank', half: 'open', value: '6' }, players: 2, count: 2, points: 20, credited: 0 });
+  const closeZero = live.rows.find((row) => row._id.game === 'ank' && row._id.half === 'close');
+  assert.deepEqual(closeZero, { _id: { game: 'ank', half: 'close', value: '0' }, players: 1, count: 2, points: 20, credited: 0 });
+  assert.ok(live.rows.some((row) => row._id.game === 'triple' && row._id.value === '000'));
   assert.equal((await publish('open', '123', new Date(clock(date, '19:59')).toISOString())).status, 400);
   assert.equal((await publish('open', '123', new Date(clock(date, '22:00')).toISOString())).status, 200);
   assert.equal((await play(`markets/${marketId}`)).body.open, true);
@@ -254,12 +275,18 @@ test('practice wallet, all game types, overnight settlement, and audited void', 
   const nextOffer = (await play(`markets/${marketId}`)).body;
   assert.equal(nextOffer.date, nextDay);
   assert.equal(nextOffer.closeDate, addDays(nextDay, 1));
+  const waitingForClose = (await report()).body;
+  assert.equal(waitingForClose.state, 'closed_waiting_result');
+  assert.equal(waitingForClose.totals.pending, 8);
+  assert.equal(waitingForClose.entries.length, 11);
   assert.equal((await publish('close', '550')).status, 200);
   assert.equal((await publish('close', '550')).status, 200);
   assert.equal((await play('wallet')).body.balance, 125670);
   const settled = await report();
   assert.equal(settled.body.state, 'settled');
   assert.equal(settled.body.rows[0].count, 2);
+  assert.equal(settled.body.totals.pending, 0);
+  assert.equal(settled.body.rows.find((row) => row._id.game === 'ank' && row._id.half === 'open').credited, 180);
   const display = (await call(`/api/markets/${marketId}`)).body;
   assert.equal(display.text, '123-60-550');
   assert.equal(display.date, date);
@@ -270,6 +297,124 @@ test('practice wallet, all game types, overnight settlement, and audited void', 
   assert.equal((await admin('practice/void', 'POST', voidBody)).status, 200);
   assert.equal((await admin('practice/void', 'POST', voidBody)).status, 200);
   assert.equal((await play('wallet')).body.balance, 100);
-  assert.equal((await report()).body.state, 'void');
+  const voided = (await report()).body;
+  assert.equal(voided.state, 'void');
+  assert.equal(voided.totals.voided, 11);
+  assert.equal(voided.rows.reduce((credits, row) => credits + row.credited, 0), 0);
   assert.equal((await publish('close', '000')).status, 200);
+});
+
+test('players can add whole demo points and concurrent retries credit only once', async () => {
+  const { User } = await import('../src/models.js');
+  const { userToken } = await import('../src/services.js');
+  const token = userToken(await User.findOne({ phone: '9123456780' }));
+  const wallet = () => call('/api/play/wallet', { token });
+  const topUp = (body, authorization = token) => call('/api/play/wallet/top-up', { method: 'POST', token: authorization, body });
+  const request = (points) => ({ points, requestId: `wallet-top-up-test-${points}` });
+
+  assert.equal((await topUp(request(300), '')).status, 401);
+  assert.equal((await topUp(request(300), state.admin)).status, 401);
+  const initial = (await wallet()).body.balance;
+  for (const points of [300, 1000, 10000, 725]) {
+    assert.deepEqual(await topUp(request(points)), { status: 200, body: { points } });
+  }
+  const duplicate = request(500);
+  for (const response of await Promise.all([topUp(duplicate), topUp(duplicate)])) {
+    assert.deepEqual(response, { status: 200, body: { points: 500 } });
+  }
+  assert.equal((await topUp({ ...duplicate, points: 1000 })).status, 409);
+  for (const points of [0, -5, 1.5, '500', 1_000_000_001]) {
+    assert.equal((await topUp(request(points))).status, 400);
+  }
+  assert.equal((await topUp({ points: 300 })).status, 400);
+  assert.equal((await topUp(request(1_000_000_000))).status, 409);
+  const updated = (await wallet()).body;
+  assert.equal(updated.balance, initial + 12_525);
+  assert.deepEqual(updated.rows.filter((row) => row.kind === 'top_up').map((row) => row.delta).sort((a, b) => a - b),
+    [300, 500, 725, 1000, 10000]);
+});
+
+test('admin number edits reach the app selectors and keep valid custom entries playable', async () => {
+  const { User } = await import('../src/models.js');
+  const { adminToken, userToken } = await import('../src/services.js');
+  const token = userToken(await User.findOne({ phone: '9123456780' }));
+  const admin = adminToken();
+  const play = (game, query = '') => call(`/api/play/games/${game}/numbers${query}`, { token });
+  const manage = (path, method, body, auth = admin) => call(`/api/admin/practice/games${path}`, { token: auth, method, body });
+  assert.equal((await manage('', 'GET', undefined, token)).status, 401);
+  assert.equal((await manage('/jodi/numbers/05', 'DELETE', undefined, token)).status, 401);
+  const games = await manage('', 'GET');
+  assert.equal(games.body.sp_motor.minDigits, 3);
+  assert.equal(games.body.dp_motor.minDigits, 2);
+  assert.deepEqual((await play('ank')).body.numbers, [...'0123456789']);
+  const totals = { jodi: 100, single: 120, double: 90, triple: 10, sp_motor: 968, dp_motor: 1013, half_open: 2200, half_close: 2200, full: 48400 };
+  for (const [game, total] of Object.entries(totals)) {
+    assert.equal((await play(game)).body.total, total);
+  }
+  assert.deepEqual((await play('full', '?prefix=123550')).body.numbers, ['123550']);
+  assert.equal((await play('jodi', '?page=2')).body.numbers[0], '24');
+  assert.equal((await play('jodi', '?page=0')).status, 400);
+  assert.equal((await play('jodi', '?prefix=abc')).status, 400);
+  assert.equal((await play('constructor')).status, 404);
+
+  assert.equal((await manage('/jodi/numbers/05', 'DELETE')).status, 200);
+  assert.deepEqual((await play('jodi', '?prefix=05')).body.numbers, []);
+  assert.deepEqual((await play('jodi', '?prefix=50')).body.numbers, ['50']);
+  assert.equal((await manage('/jodi/numbers', 'PUT', { value: '05', previous: '06' })).status, 200);
+  assert.deepEqual((await play('jodi', '?prefix=05')).body.numbers, ['05']);
+  assert.deepEqual((await play('jodi', '?prefix=06')).body.numbers, []);
+  assert.equal((await manage('/jodi/numbers', 'PUT', { value: '06' })).status, 200);
+  assert.equal((await play('jodi')).body.total, 100);
+  assert.equal((await manage('/double/numbers', 'PUT', { value: '123' })).status, 400);
+  assert.equal((await manage('/full/numbers', 'PUT', { value: '012550' })).status, 400);
+  assert.equal((await manage('/sp_motor/numbers/4321', 'DELETE')).status, 200);
+  assert.deepEqual((await play('sp_motor', '?prefix=1234')).body.numbers.includes('1234'), false);
+});
+
+test('Motor entries charge per covered Panna, report the load, settle once and refund the full cost', async (t) => {
+  const { User } = await import('../src/models.js');
+  const { adminToken, userToken } = await import('../src/services.js');
+  const { addDays, dateKey } = await import('../src/results.js');
+  const date = addDays(dateKey(), 1);
+  const at = (value) => Date.parse(`${date}T${value}:00+05:30`);
+  t.mock.timers.enable({ apis: ['Date'], now: at('20:00') });
+  const admin = (path, method = 'GET', body) => call(`/api/admin/${path}`, { token: adminToken(), method, body });
+  const token = userToken(await User.findOne({ phone: '9123456780' }));
+  const play = (path, method = 'GET', body) => call(`/api/play/${path}`, { token, method, body });
+  const start = (await play('wallet')).body.balance;
+  const created = await admin('markets', 'POST', { name: 'Motor practice', openTime: '21:00', closeTime: '23:00', practice: true });
+  assert.equal(created.status, 201);
+  const marketId = created.body._id;
+  const entry = (game, half, value, key) => ({ marketId, date, game, half, value, requestId: `motor-practice-entry-${key}` });
+  const sp = entry('sp_motor', 'open', '4321', 1);
+  const dp = entry('dp_motor', 'close', '50', 2);
+  const placed = await play('entries', 'POST', sp);
+  assert.equal(placed.status, 201);
+  assert.equal(placed.body.cost, 40);
+  assert.equal((await play('entries', 'POST', { ...sp, value: '1234' })).body.id, placed.body.id);
+  assert.equal((await play('entries', 'POST', dp)).body.cost, 20);
+  assert.equal((await play('entries', 'POST', entry('dp_motor', 'open', '99', 3))).status, 400);
+  assert.equal((await play('wallet')).body.balance, start - 60);
+  const report = () => admin(`practice/report?marketId=${marketId}&date=${date}`);
+  const active = (await report()).body;
+  assert.equal(active.totals.count, 2);
+  assert.equal(active.totals.points, 60);
+  assert.deepEqual(active.rows.map((row) => row._id.value).sort(), ['123', '124', '134', '234', '500', '550']);
+  assert.ok(active.rows.every((row) => row.points === 10 && row.credited === 0));
+  assert.deepEqual(active.entries.find((row) => row.game === 'sp_motor').coverage, ['123', '124', '134', '234']);
+
+  const publish = (half, panna) => admin('results', 'PUT', { marketId, date, half, panna });
+  t.mock.timers.setTime(at('21:00'));
+  assert.equal((await publish('open', '123')).status, 200);
+  assert.equal((await play('wallet')).body.balance, start - 60 + 1500);
+  t.mock.timers.setTime(at('23:00'));
+  assert.equal((await publish('close', '550')).status, 200);
+  assert.equal((await publish('close', '550')).status, 200);
+  assert.equal((await play('wallet')).body.balance, start - 60 + 4500);
+  const settled = (await report()).body;
+  assert.equal(settled.state, 'settled');
+  assert.deepEqual(settled.rows.filter((row) => row.credited).map((row) => [row._id.value, row.credited]).sort(), [['123', 1500], ['550', 3000]]);
+  assert.equal((await play('entries')).body.rows.find((row) => row.game === 'dp_motor').winningPick, '550');
+  assert.equal((await admin('practice/void', 'POST', { marketId, date, reason: 'Fixture refund' })).status, 200);
+  assert.equal((await play('wallet')).body.balance, start);
 });
