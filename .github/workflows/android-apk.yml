@@ -1,9 +1,10 @@
 name: Android APK (signed)
 
-# Run manually from the Actions tab, or push a tag like v2.0.1 to also publish a GitHub Release.
+# Push to main or run manually to build a signed APK. Version tags also publish a GitHub Release.
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ['v*']
 
 permissions:
