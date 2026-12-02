@@ -4,7 +4,7 @@
     "slug": "ank777",
     "version": "2.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/ank777.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
@@ -13,9 +13,7 @@
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#FF9F0A",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "foregroundImage": "./assets/ank777.png"
       },
       "package": "com.skillinnovex.ank777",
       "versionCode": 1
@@ -32,13 +30,17 @@
         {
           "color": "#FF8A00"
         }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#ffffff",
+          "image": "./assets/ank777.png",
+          "imageWidth": 132,
+          "resizeMode": "contain"
+        }
       ]
     ],
-    "scheme": "ank777",
-    "splash": {
-      "image": "./assets/ank777.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
-    }
+    "scheme": "ank777"
   }
 }
