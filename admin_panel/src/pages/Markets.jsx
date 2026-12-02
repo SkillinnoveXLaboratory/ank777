@@ -51,7 +51,7 @@ function MarketForm({ market, onClose, onSaved }) {
   const toggleDay = (d) => setF({ ...f, days: f.days.includes(d) ? f.days.filter((x) => x !== d) : [...f.days, d].sort() });
   const save = async (e) => {
     e.preventDefault();
-    const body = { name: f.name, openTime: f.openTime, closeTime: f.closeTime, days: f.days, sortOrder: Number(f.sortOrder), active: f.active };
+    const body = { name: f.name, openTime: f.openTime, closeTime: f.closeTime, days: f.days, sortOrder: Number(f.sortOrder), active: f.active, practice: !!f.practice };
     const ok = await run(() => (market._id ? api(`/admin/markets/${market._id}`, { method: 'PATCH', body }) : api('/admin/markets', { method: 'POST', body })), market._id ? 'Market updated' : 'Market added');
     if (ok) onSaved();
   };
@@ -61,11 +61,12 @@ function MarketForm({ market, onClose, onSaved }) {
         <Field label="Market name"><input value={f.name} onChange={set('name')} placeholder="e.g. KALYAN" required minLength={3} maxLength={40} /></Field>
         <div className="row-2">
           <Field label="Open time"><input type="time" value={f.openTime} onChange={set('openTime')} required /></Field>
-          <Field label="Close time"><input type="time" value={f.closeTime} onChange={set('closeTime')} required /></Field>
+          <Field label="Close time" hint="A time earlier than Open closes the next day."><input type="time" value={f.closeTime} onChange={set('closeTime')} required /></Field>
         </div>
         <Field label="Runs on" hint="On other days the app shows the market as a holiday.">
           <div className="day-pick">{DAYS.map((d, i) => <button type="button" key={d} className={f.days.includes(i) ? 'on' : ''} onClick={() => toggleDay(i)}>{d}</button>)}</div>
         </Field>
+        <Field label="Practice games"><Toggle checked={!!f.practice} onChange={set('practice')} label={f.practice ? 'Enabled' : 'Disabled'} /></Field>
         <div className="row-2">
           <Field label="Display order" hint="Lower numbers appear first."><input type="number" value={f.sortOrder} onChange={set('sortOrder')} /></Field>
           <Field label="Visible in app"><Toggle checked={f.active} onChange={set('active')} label={f.active ? 'Visible' : 'Hidden'} /></Field>

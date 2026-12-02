@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import { api, fmtDate, fmtDateTime } from '../api';
-import { Badge, Card, Empty, Loading, Modal, Page, Toggle, useAction, useLoad } from '../ui';
+import { Badge, Card, Empty, Field, Loading, Modal, Page, Toggle, useAction, useLoad } from '../ui';
 
 export default function Users() {
   const [q, setQ] = useState('');
@@ -66,9 +66,50 @@ function UserDetail({ id, onClose }) {
           <dt>Notifications</dt><dd>{['results', 'market', 'announce'].map((k) => <Badge key={k} tone={u.prefs?.[k] !== false ? 'green' : 'gray'}>{k}</Badge>)}</dd>
           <dt>Devices</dt><dd>{u.devices}</dd>
         </dl>
+        <PointsControl id={id} />
         <h3 className="sub">Support requests</h3>
         {data.tickets.length ? data.tickets.map((t) => <div key={t._id} className="list-row"><div><b>{t.subject}</b><small>{t.message}</small>{t.reply && <small className="reply">↳ {t.reply}</small>}</div><Badge tone={t.status === 'open' ? 'red' : 'green'}>{t.status}</Badge></div>) : <p className="muted">None.</p>}
       </>}
     </Modal>
+  );
+}
+
+function PointsControl({ id }) {
+  const path = `/admin/practice/wallet/${id}`;
+  const { data, loading, error, reload } = useLoad(() => api(path), [id]);
+  const [run, busy] = useAction();
+  const [delta, setDelta] = useState('');
+  const [reason, setReason] = useState('');
+  const pending = useRef(null);
+  const submit = async (event) => {
+    event.preventDefault();
+    if (busy || !Number.isInteger(Number(delta)) || !Number(delta) || !reason.trim()) return;
+    const body = { delta: Number(delta), reason: reason.trim() };
+    if (!pending.current || pending.current.delta !== body.delta || pending.current.reason !== body.reason) {
+      pending.current = { ...body, requestId: globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}` };
+    }
+    const updated = await run(() => api(path, { method: 'POST', body: pending.current }), 'Points adjusted');
+    if (updated) { pending.current = null; setDelta(''); setReason(''); reload(); }
+  };
+  return (
+    <>
+      <h3 className="sub">Practice wallet</h3>
+      <Loading error={error} loading={loading && !data} retry={reload} />
+      {data && <>
+        <p><b>Balance {data.balance.toLocaleString()} pts</b></p>
+        <form className="form" onSubmit={submit}>
+          <div className="row-2">
+            <Field label="Point adjustment" hint="Positive adds points. Negative removes points.">
+              <input type="number" step="1" min="-100000" max="100000" required value={delta} disabled={busy} onChange={(e) => setDelta(e.target.value)} />
+            </Field>
+            <Field label="Reason"><input required maxLength={200} value={reason} disabled={busy} onChange={(e) => setReason(e.target.value)} /></Field>
+          </div>
+          <button className="btn primary" disabled={busy || !Number(delta) || !reason.trim()}>{Number(delta) < 0 ? 'Remove points' : 'Add points'}</button>
+        </form>
+        <h4>Recent point activity</h4>
+        {data.rows.slice(0, 15).map((row) => <div className="list-row" key={row._id}><div><b>{row.kind} · {row.delta > 0 ? '+' : ''}{row.delta} pts</b><small>{row.reason} · {fmtDateTime(row.createdAt)}</small></div><span>{row.balance} pts</span></div>)}
+        {!data.rows.length && <p className="muted">No transactions yet.</p>}
+      </>}
+    </>
   );
 }

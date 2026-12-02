@@ -1,0 +1,199 @@
+import mongoose from 'mongoose';
+import { Market, Result, User } from './models.js';
+import { dateKey, visibleResult } from './results.js';
+import { cost, games, currentRound, reachedCutoff, runningDay, validPick, winningValue } from './practice-rules.js';
+import { httpError } from './services.js';
+
+const { Schema, model } = mongoose;
+const ref = Schema.Types.ObjectId;
+const roundSchema = new Schema({
+  marketId: ref, date: String, openTime: String, closeTime: String, days: [Number],
+  count: { type: Number, default: 0 }, voided: { type: Boolean, default: false },
+  reason: String, actor: String,
+}, { timestamps: true });
+roundSchema.index({ marketId: 1, date: 1 }, { unique: true });
+const entrySchema = new Schema({
+  roundId: { type: ref, index: true }, userId: ref, marketId: ref, marketName: String,
+  date: String, game: String, half: String, value: String, requestId: String,
+  cost: Number, award: Number, credited: { type: Number, default: 0 },
+  status: { type: String, default: 'pending', index: true },
+}, { timestamps: true });
+entrySchema.index({ userId: 1, requestId: 1 }, { unique: true });
+entrySchema.index({ userId: 1, _id: -1 });
+const ledgerSchema = new Schema({
+  userId: ref, delta: Number, balance: Number, kind: String, reason: String, actor: String,
+  entryId: ref, requestId: String,
+}, { timestamps: true });
+ledgerSchema.index({ userId: 1, _id: -1 });
+ledgerSchema.index({ userId: 1, requestId: 1 }, { unique: true, partialFilterExpression: { requestId: { $type: 'string' } } });
+const walletSchema = new Schema({ _id: ref, balance: { type: Number, default: 0 } });
+
+export const Round = model('PracticeRound', roundSchema);
+export const Entry = model('PracticeEntry', entrySchema);
+export const Ledger = model('PracticeLedger', ledgerSchema);
+export const Wallet = model('PracticeWallet', walletSchema);
+
+export const validId = (id) => typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id);
+export const validRequest = (id) => typeof id === 'string' && /^[a-zA-Z0-9-]{16,80}$/.test(id);
+export const validDate = (date) => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
+  && !Number.isNaN(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
+
+export function withMarket(id, fn) {
+  return mongoose.connection.transaction(async (session) => {
+    const market = await Market.findByIdAndUpdate(id, { $inc: { practiceRevision: 1 } }, { new: true, session });
+    if (!market) throw httpError(404, 'Market not found.');
+    return fn(market, session);
+  });
+}
+
+export async function changePoints(userId, delta, fields, session, minimum = -Infinity) {
+  const user = await User.updateOne(
+    { _id: userId, ...(fields.kind === 'entry' ? { active: true } : {}) },
+    { $inc: { practiceRevision: 1 } }, { session, timestamps: false },
+  );
+  if (!user.matchedCount) throw httpError(409, 'Account unavailable.');
+  // The wallet key is the user ID. The upsert and ledger share one transaction.
+  await Wallet.updateOne({ _id: userId }, { $setOnInsert: { balance: 0 } }, { upsert: true, session });
+  const wallet = await Wallet.findOneAndUpdate({
+    _id: userId,
+    balance: { $gte: Math.max(minimum, -1_000_000_000 - delta), $lte: 1_000_000_000 - delta },
+  }, { $inc: { balance: delta } }, { new: true, session });
+  if (!wallet) throw httpError(409, 'Insufficient points or wallet limit exceeded.');
+  const [row] = await Ledger.create([{ userId, delta, balance: wallet.balance, ...fields }], { session });
+  return row;
+}
+
+export async function walletPage(userId, cursor) {
+  const filter = { userId, ...(validId(cursor) ? { _id: { $lt: cursor } } : {}) };
+  const [wallet, rows] = await Promise.all([
+    Wallet.findById(userId), Ledger.find(filter).select('-actor -requestId').sort({ _id: -1 }).limit(51),
+  ]);
+  return { balance: wallet?.balance ?? 0, rows: rows.slice(0, 50), next: rows.length > 50 ? String(rows[49]._id) : null };
+}
+
+export async function adjustPoints(userId, body, actor) {
+  const { delta, requestId } = body;
+  const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+  if (!validId(userId) || !validRequest(requestId) || !Number.isSafeInteger(delta) || !delta
+    || Math.abs(delta) > 100_000 || !reason || reason.length > 200) throw httpError(400, 'Enter a whole-point adjustment and a reason (up to 200 characters).');
+  return mongoose.connection.transaction(async (session) => {
+    const user = await User.updateOne({ _id: userId }, { $inc: { practiceRevision: 1 } }, { session, timestamps: false });
+    if (!user.matchedCount) throw httpError(404, 'User not found.');
+    const existing = await Ledger.findOne({ userId, requestId }).session(session);
+    if (existing) {
+      if (existing.delta !== delta || existing.reason !== reason) throw httpError(409, 'Adjustment ID already used.');
+      return existing;
+    }
+    return changePoints(userId, delta, { kind: 'adjustment', actor, reason, requestId }, session, delta < 0 ? -delta : -Infinity);
+  });
+}
+
+export async function offer(market, now = new Date(), session = null) {
+  const date = currentRound(market, now);
+  const round = await Round.findOne({ marketId: market._id, date }).session(session);
+  const result = await Result.findOne({ marketId: market._id, marketDate: date }).session(session);
+  const timing = round || market;
+  const active = market.active && market.practice && runningDay(timing, date) && !round?.voided;
+  const knownEarly = (half) => result?.[half + 'Panna']
+    && (!result[half + 'At'] || !reachedCutoff(timing, date, half, result[half + 'At']));
+  const open = !!active && !knownEarly('open') && !reachedCutoff(timing, date, 'open', now);
+  const close = !!active && !knownEarly('close') && !reachedCutoff(timing, date, 'close', now);
+  return { round, date, open, close, both: open, enabled: !!market.practice, cost, games };
+}
+
+export async function placeEntry(userId, body) {
+  const { marketId, requestId, date, game, half, value } = body;
+  if (!validId(marketId) || !validRequest(requestId) || !validDate(date) || !validPick(game, half, value)) {
+    throw httpError(400, 'Invalid market, session or selection.');
+  }
+  return withMarket(marketId, async (market, session) => {
+    const existing = await Entry.findOne({ userId, requestId }).session(session);
+    if (existing) {
+      if (String(existing.marketId) !== marketId || existing.game !== game || existing.half !== half
+        || existing.value !== value || existing.date !== date) throw httpError(409, 'Entry ID already used.');
+      return existing;
+    }
+    const current = await offer(market, new Date(), session);
+    if (date !== current.date || !current[half]) throw httpError(409, 'This session is closed. Refresh for the current round.');
+    // Bound the entire round so an audited void can reverse it in one transaction.
+    if (current.round?.count >= 200) throw httpError(409, 'This round has reached its entry limit.');
+    const round = current.round || new Round({
+      marketId, date, openTime: market.openTime, closeTime: market.closeTime, days: market.days,
+    });
+    round.count += 1;
+    await round.save({ session });
+    const [entry] = await Entry.create([{
+      roundId: round._id, userId, marketId, marketName: market.name, date, game, half, value,
+      requestId, cost, award: games[game].award,
+    }], { session });
+    await changePoints(userId, -cost, { kind: 'entry', entryId: entry._id, reason: market.name }, session, cost);
+    return entry;
+  });
+}
+
+export async function checkPublication(market, date, half, at, previous, session) {
+  const round = await Round.findOne({ marketId: market._id, date }).session(session);
+  if (previous && round && !round.voided) throw httpError(409, 'Void and refund the practice round before changing a played result.');
+  if (round?.voided) return;
+  if ((round || market.practice) && !reachedCutoff(round || market, date, half, at)) {
+    throw httpError(409, 'This result cannot go live before the entry cutoff.');
+  }
+  if ((round || market.practice) && !runningDay(round || market, date)) {
+    throw httpError(409, 'This market does not run on the selected date.');
+  }
+}
+
+export async function settleRound(roundId, now = new Date()) {
+  const snapshot = await Round.findById(roundId);
+  if (!snapshot || snapshot.voided) return;
+  await withMarket(String(snapshot.marketId), async (_market, session) => {
+    const round = await Round.findById(roundId).session(session);
+    if (round.voided) return;
+    const result = visibleResult(await Result.findOne({ marketId: round.marketId, marketDate: round.date }).session(session), now);
+    if (!result) return;
+    const pending = await Entry.find({ roundId, status: 'pending', ...(!result.complete ? { half: 'open' } : {}) }).session(session);
+    for (const entry of pending) {
+      const won = winningValue(entry, result) === entry.value;
+      entry.status = won ? 'won' : 'lost';
+      if (won) {
+        entry.credited = entry.award;
+        await changePoints(entry.userId, entry.award, { kind: 'win', entryId: entry._id, reason: entry.marketName }, session);
+      }
+      await entry.save({ session });
+    }
+  });
+}
+
+export async function settleDue(now = new Date()) {
+  const pending = Entry.aggregate([
+    { $match: { status: 'pending', date: { $lte: dateKey(now) } } },
+    { $group: { _id: '$roundId' } },
+    { $lookup: { from: Round.collection.name, localField: '_id', foreignField: '_id', as: 'round' } },
+    { $unwind: '$round' },
+    { $lookup: { from: Result.collection.name, let: { marketId: '$round.marketId', date: '$round.date' }, pipeline: [
+      { $match: { $expr: { $and: [{ $eq: ['$marketId', '$$marketId'] }, { $eq: ['$marketDate', '$$date'] }] }, openPanna: { $type: 'string' }, openAt: { $not: { $gt: now } } } },
+    ], as: 'result' } },
+    { $match: { 'result.0': { $exists: true }, 'round.voided': false } },
+  ]).cursor();
+  for await (const { _id } of pending) {
+    try { await settleRound(_id, now); } catch (error) { console.error('Practice settlement failed', String(_id), error.message); }
+  }
+}
+
+export async function voidRound(marketId, date, reason, actor) {
+  if (typeof reason !== 'string' || !reason.trim() || reason.trim().length > 200) throw httpError(400, 'A reason of 1 to 200 characters is required.');
+  reason = reason.trim();
+  return withMarket(marketId, async (_market, session) => {
+    const round = await Round.findOne({ marketId, date }).session(session);
+    if (!round) throw httpError(404, 'Practice round not found.');
+    if (round.voided) return;
+    for (const entry of await Entry.find({ roundId: round._id }).session(session)) {
+      if (entry.credited) await changePoints(entry.userId, -entry.credited, { kind: 'reversal', reason, actor, entryId: entry._id }, session);
+      await changePoints(entry.userId, entry.cost, { kind: 'refund', reason, actor, entryId: entry._id }, session);
+      entry.status = 'void';
+      await entry.save({ session });
+    }
+    Object.assign(round, { voided: true, reason, actor });
+    await round.save({ session });
+  });
+}

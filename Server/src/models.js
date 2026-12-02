@@ -11,6 +11,7 @@ const userSchema = new Schema({
   passwordHash: { type: String, required: true },
   active: { type: Boolean, default: true },
   tokenVersion: { type: Number, default: 0 },
+  practiceRevision: { type: Number, default: 0 },
   prefs: {
     results: { type: Boolean, default: true },
     market: { type: Boolean, default: true },
@@ -28,6 +29,8 @@ const marketSchema = new Schema({
   days: { type: [Number], default: [0, 1, 2, 3, 4, 5, 6] }, // weekdays the market runs (0 = Sunday)
   active: { type: Boolean, default: true },
   sortOrder: { type: Number, default: 0 },
+  practice: { type: Boolean, default: false },
+  practiceRevision: { type: Number, default: 0 },
 }, { timestamps: true });
 
 // One document per market per day. Each half can be scheduled (openAt / closeAt in the future).

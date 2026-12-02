@@ -1,7 +1,7 @@
 # Ank777 — Results & Information App
 
-Information-only app: market timings, published results, Jodi/Panna charts, number
-statistics, notifications and support. No wallet, points, betting or payments.
+Market timings, published results, Jodi/Panna charts, number statistics, notifications,
+support and optional games with free simulated points. Demo points have no cash value.
 See `SKILL.md` for the full feature list and rules.
 
 | Part | Stack | Folder |
@@ -34,9 +34,9 @@ See `SKILL.md` for the full feature list and rules.
 - **Admin**: `npm run build` with `VITE_API_URL=https://your-api/api`, host `admin_panel/dist`.
 - **App**: `npx eas-cli@latest build` (push notifications need an EAS project ID).
 
-## Upgrading an existing v1 database
+## Upgrading an existing database
 
-v2 no longer uses the old `entries` and `ledgers` collections or the `points` / `rules` fields.
-They are ignored; after taking a backup you can drop them, e.g. in `mongosh`:
-`db.entries.drop(); db.ledgers.drop(); db.users.updateMany({}, {$unset:{points:""}}); db.markets.updateMany({}, {$unset:{rules:""}})`.
-Then run `npm run seed` to create the app settings.
+The practice feature uses new collections and starts wallets at zero. Previous game
+balances are left untouched. MongoDB must run as a replica set (MongoDB Atlas works).
+In the admin console, grant free points in **Users** and enable **Practice games** on
+the markets you want. See `SKILL.md` for result publication and refunds.

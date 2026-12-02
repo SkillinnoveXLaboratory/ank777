@@ -9,7 +9,7 @@ export class ApiError extends Error {
   constructor(message, status) { super(message); this.status = status; }
 }
 
-export async function api(path, { method = 'GET', body, auth = true } = {}) {
+export async function api(path, { method = 'GET', body, auth = true, token = currentToken, notifyOnUnauthorized = true } = {}) {
   let res;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20000);
@@ -17,14 +17,14 @@ export async function api(path, { method = 'GET', body, auth = true } = {}) {
     res = await fetch(BASE + path, {
       method,
       signal: controller.signal,
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(auth && currentToken ? { Authorization: `Bearer ${currentToken}` } : {}) },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(auth && token ? { Authorization: `Bearer ${token}` } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
     throw new ApiError('Unable to reach the server. Check your internet connection.', 0);
   } finally { clearTimeout(timer); }
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && auth && currentToken) onExpired();
+  if (res.status === 401 && auth && notifyOnUnauthorized && token && token === currentToken) onExpired();
   if (!res.ok) throw new ApiError(data.error || 'Something went wrong. Please try again.', res.status);
   return data;
 }

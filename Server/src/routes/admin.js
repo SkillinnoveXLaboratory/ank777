@@ -1,8 +1,10 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { Activity, DATE, Market, Notification, Result, SlotResult, Ticket, TIME, User } from '../models.js';
-import { ankOf, dateKey, isValidJodi, isValidPanna, minutesNow, toMin, visibleResult, weekday, marketStatus } from '../results.js';
+import { addDays, ankOf, dateKey, isValidJodi, isValidPanna, marketDisplayDate, minutesNow, publicMarket, visibleResult } from '../results.js';
 import { ah, cleanUser, getSettings, httpError, logActivity, notify, notifyDueResults, requireAdmin } from '../services.js';
+import { checkPublication, Round, settleRound, validDate, withMarket } from '../practice.js';
+import { currentRound, reachedCutoff } from '../practice-rules.js';
 
 const r = Router();
 r.use(requireAdmin);
@@ -15,7 +17,8 @@ function parsePublishAt(v) {
   const d = new Date(v);
   if (Number.isNaN(d.getTime())) throw httpError(400, 'Invalid schedule time.');
   if (d.getTime() > Date.now() + 2 * 86_400_000) throw httpError(400, 'Results can be scheduled at most 48 hours ahead.');
-  return d <= new Date() ? null : d;
+  if (d <= new Date()) throw httpError(400, 'Choose a future publish time or publish immediately.');
+  return d;
 }
 
 // ---- dashboard -------------------------------------------------------------
@@ -25,19 +28,18 @@ r.get('/dashboard', ah(async (_req, res) => {
   const startOfDay = new Date(Date.now() - minutesNow(now) * 60_000);
   const [users, activeUsers, newUsers, markets, todays, openTickets, sentToday, recentUsers, activity] = await Promise.all([
     User.countDocuments(), User.countDocuments({ active: true }), User.countDocuments({ createdAt: { $gte: startOfDay } }),
-    Market.find({ active: true }).sort({ sortOrder: 1, openTime: 1 }), Result.find({ marketDate: today }),
+    Market.find({ active: true }).sort({ sortOrder: 1, openTime: 1 }), Result.find({ marketDate: { $in: [today, addDays(today, -1)] } }),
     Ticket.countDocuments({ status: 'open' }), Notification.countDocuments({ createdAt: { $gte: startOfDay } }),
     User.find().sort({ createdAt: -1 }).limit(5), Activity.find().sort({ createdAt: -1 }).limit(8),
   ]);
-  const byMarket = new Map(todays.map((x) => [String(x.marketId), x]));
-  const nowMin = minutesNow(now), wd = weekday(today);
+  const byMarket = new Map(todays.map((x) => [`${x.marketId}:${x.marketDate}`, x]));
   const board = markets.map((m) => {
-    const res0 = byMarket.get(String(m._id));
-    const v = visibleResult(res0, now);
-    const status = marketStatus(m, nowMin, wd);
-    const needsOpen = status !== 'holiday' && nowMin >= toMin(m.openTime) && !res0?.openPanna;
-    const needsClose = status === 'closed' && !res0?.closePanna;
-    return { id: String(m._id), name: m.name, openTime: m.openTime, closeTime: m.closeTime, status, text: v?.text || '***-**-***', pending: needsOpen || needsClose };
+    const date = marketDisplayDate(m, now);
+    const result = byMarket.get(`${m._id}:${date}`);
+    const row = publicMarket(m, result, now);
+    const needsOpen = row.status !== 'holiday' && reachedCutoff(m, date, 'open', now) && !result?.openPanna;
+    const needsClose = row.status === 'closed' && !result?.closePanna;
+    return { ...row, pending: needsOpen || needsClose };
   });
   res.json({
     users, activeUsers, newUsers, markets: markets.length, openTickets, sentToday,
@@ -53,6 +55,7 @@ function marketBody(b, partial = false) {
   for (const k of ['openTime', 'closeTime']) if (!partial || b[k] !== undefined) { if (!TIME.test(b[k] || '')) throw httpError(400, 'Times must be HH:MM (24-hour).'); out[k] = b[k]; }
   if (b.days !== undefined) { const days = [...new Set((b.days || []).map(Number))].filter((d) => d >= 0 && d <= 6); if (!days.length) throw httpError(400, 'Choose at least one running day.'); out.days = days.sort(); }
   if (b.active !== undefined) out.active = !!b.active;
+  if (typeof b.practice === 'boolean') out.practice = b.practice;
   if (b.sortOrder !== undefined) out.sortOrder = Number(b.sortOrder) || 0;
   return out;
 }
@@ -60,25 +63,35 @@ function marketBody(b, partial = false) {
 r.get('/markets', ah(async (_req, res) => res.json(await Market.find().sort({ sortOrder: 1, openTime: 1, name: 1 }))));
 r.post('/markets', ah(async (req, res) => {
   const body = marketBody(req.body);
-  if (toMin(body.openTime) >= toMin(body.closeTime)) throw httpError(400, 'Close time must be after open time.');
+  if (body.openTime === body.closeTime) throw httpError(400, 'Open and close times must differ.');
   const m = await Market.create(body);
   logActivity(who(req), 'Created market', m.name, `${m.openTime}–${m.closeTime}`);
   res.status(201).json(m);
 }));
 r.patch('/markets/:id', ah(async (req, res) => {
-  const m = await Market.findById(oid(req.params.id, 'Market'));
-  if (!m) throw httpError(404, 'Market not found.');
-  Object.assign(m, marketBody(req.body, true));
-  if (toMin(m.openTime) >= toMin(m.closeTime)) throw httpError(400, 'Close time must be after open time.');
-  await m.save();
+  const changes = marketBody(req.body, true);
+  const m = await withMarket(oid(req.params.id, 'Market'), async (market, session) => {
+    const date = currentRound(market, new Date());
+    const round = await Round.findOne({ marketId: market._id, date }).session(session);
+    const schedulingChange = ['openTime', 'closeTime', 'days'].some((key) =>
+      changes[key] !== undefined && JSON.stringify(changes[key]) !== JSON.stringify(market[key]));
+    if (schedulingChange && round && !round.voided && !reachedCutoff(round, date, 'close', new Date())) {
+      throw httpError(409, 'The current round already has entries. Wait for its close cutoff before changing its schedule.');
+    }
+    Object.assign(market, changes);
+    if (market.openTime === market.closeTime) throw httpError(400, 'Open and close times must differ.');
+    return market.save({ session });
+  });
   logActivity(who(req), 'Updated market', m.name, JSON.stringify(req.body).slice(0, 200));
   res.json(m);
 }));
 r.delete('/markets/:id', ah(async (req, res) => {
-  const m = await Market.findById(oid(req.params.id, 'Market'));
-  if (!m) throw httpError(404, 'Market not found.');
-  if (await Result.exists({ marketId: m._id })) throw httpError(409, 'This market has result history. Deactivate it instead of deleting.');
-  await m.deleteOne();
+  const m = await withMarket(oid(req.params.id, 'Market'), async (market, session) => {
+    if (await Result.exists({ marketId: market._id }).session(session)
+      || await Round.exists({ marketId: market._id }).session(session)) throw httpError(409, 'This market has history. Deactivate it instead of deleting.');
+    await market.deleteOne({ session });
+    return market;
+  });
   logActivity(who(req), 'Deleted market', m.name);
   res.json({ ok: true });
 }));
@@ -97,7 +110,12 @@ r.get('/results', ah(async (req, res) => {
   const markets = await Market.find().sort({ active: -1, sortOrder: 1, openTime: 1 });
   const results = await Result.find({ marketDate: date });
   const byMarket = new Map(results.map((x) => [String(x.marketId), x]));
-  res.json({ date, today: dateKey(now), rows: markets.map((m) => ({ market: { id: String(m._id), name: m.name, openTime: m.openTime, closeTime: m.closeTime, active: m.active }, result: rawResult(byMarket.get(String(m._id)), now) })) });
+  const today = dateKey(now);
+  res.json({ date, today, rows: markets.map((m) => ({
+    market: { id: String(m._id), name: m.name, openTime: m.openTime, closeTime: m.closeTime, active: m.active },
+    canSchedule: date === today || date === marketDisplayDate(m, now),
+    result: rawResult(byMarket.get(String(m._id)), now),
+  })) });
 }));
 
 r.get('/results/history', ah(async (req, res) => {
@@ -115,28 +133,34 @@ r.put('/results', ah(async (req, res) => {
   const { marketId, half } = req.body;
   const date = req.body.date || today;
   const panna = String(req.body.panna || '');
-  if (!DATE.test(date) || date > today) throw httpError(400, 'Choose today or a past date.');
+  if (!validDate(date) || date > today) throw httpError(400, 'Choose today or a past date.');
   if (!['open', 'close'].includes(half)) throw httpError(400, 'Choose open or close.');
   if (!isValidPanna(panna)) throw httpError(400, 'Invalid panna. Use 3 digits in ascending order where 0 counts as 10 (e.g. 128, 190, 550).');
   const market = await Market.findById(oid(marketId, 'Market'));
   if (!market) throw httpError(404, 'Market not found.');
   const publishAt = parsePublishAt(req.body.publishAt);
-  if (publishAt && date !== today) throw httpError(400, 'Only today\'s results can be scheduled.');
+  const activeOvernight = date < today && date === marketDisplayDate(market, now);
+  if (publishAt && date !== today && !activeOvernight) throw httpError(400, 'Only current market rounds can be scheduled.');
 
-  let doc = await Result.findOne({ marketId: market._id, marketDate: date });
-  if (half === 'close' && !doc?.openPanna) throw httpError(400, 'Publish the open result first.');
-  if (!doc) doc = new Result({ marketId: market._id, marketDate: date });
-  const prev = doc[`${half}Panna`];
-  const backfill = date < today;
-  doc[`${half}Panna`] = panna;
-  doc[`${half}At`] = publishAt;
-  if (half === 'close' && publishAt && doc.openAt && publishAt < doc.openAt) doc.closeAt = doc.openAt;
-  // Past dates are history entries: never push notifications for them.
-  if (backfill) { doc.openNotified = true; doc.closeNotified = true; }
-  else if (prev !== panna) doc[`${half}Notified`] = false;
-  doc.publishedBy = who(req);
-  doc.history.push({ at: now, by: who(req), action: prev ? 'edit' : 'publish', half, value: panna });
-  await doc.save();
+  const backfill = date < today && !activeOvernight;
+  const { doc, prev } = await withMarket(String(market._id), async (locked, session) => {
+    let row = await Result.findOne({ marketId: locked._id, marketDate: date }).session(session);
+    if (half === 'close' && !row?.openPanna) throw httpError(400, 'Publish the open result first.');
+    if (!row) row = new Result({ marketId: locked._id, marketDate: date });
+    const previous = row[half + 'Panna'];
+    if (previous === panna && Number(row[half + 'At'] || 0) === Number(publishAt || 0)) return { doc: row, prev: previous };
+    await checkPublication(locked, date, half, publishAt || now, previous, session);
+    row[half + 'Panna'] = panna;
+    row[half + 'At'] = half === 'close' && row.openAt > (publishAt || now) ? row.openAt : publishAt;
+    if (backfill) row[half + 'Notified'] = true;
+    else if (previous !== panna) row[half + 'Notified'] = false;
+    row.publishedBy = who(req);
+    row.history.push({ at: now, by: who(req), action: previous ? 'edit' : 'publish', half, value: panna });
+    await row.save({ session });
+    return { doc: row, prev: previous };
+  });
+  const round = await Round.findOne({ marketId: market._id, date });
+  if (round) await settleRound(round._id).catch((e) => console.error('Practice settlement deferred', e.message));
 
   const label = `${market.name} ${date} ${half}`;
   logActivity(who(req), prev ? 'Edited result' : publishAt ? 'Scheduled result' : 'Published result', label, `${prev ? `${prev} → ` : ''}${panna}${publishAt ? ` at ${publishAt.toISOString()}` : ''}`);
@@ -151,17 +175,27 @@ r.put('/results', ah(async (req, res) => {
 }));
 
 r.delete('/results/:id/:half', ah(async (req, res) => {
-  const doc = await Result.findById(oid(req.params.id, 'Result'));
-  if (!doc) throw httpError(404, 'Result not found.');
+  const snapshot = await Result.findById(oid(req.params.id, 'Result'));
+  if (!snapshot) throw httpError(404, 'Result not found.');
   const { half } = req.params;
-  if (half === 'open' && doc.closePanna) throw httpError(400, 'Remove the close result first.');
   if (!['open', 'close'].includes(half)) throw httpError(400, 'Invalid half.');
-  const prev = doc[`${half}Panna`];
-  doc[`${half}Panna`] = undefined; doc[`${half}At`] = undefined; doc[`${half}Notified`] = false;
-  doc.history.push({ at: new Date(), by: who(req), action: 'remove', half, value: prev });
-  if (!doc.openPanna && !doc.closePanna) await doc.deleteOne(); else await doc.save();
-  const m = await Market.findById(doc.marketId);
-  logActivity(who(req), 'Removed result', `${m?.name} ${doc.marketDate} ${half}`, prev);
+  const { prev, name } = await withMarket(String(snapshot.marketId), async (market, session) => {
+    const doc = await Result.findById(snapshot._id).session(session);
+    if (!doc) throw httpError(404, 'Result not found.');
+    if (half === 'open' && doc.closePanna) throw httpError(400, 'Remove the close result first.');
+    if (await Round.exists({ marketId: market._id, date: doc.marketDate, voided: false }).session(session)) {
+      throw httpError(409, 'Void and refund the practice round before removing a played result.');
+    }
+    const value = doc[half + 'Panna'];
+    doc[half + 'Panna'] = undefined;
+    doc[half + 'At'] = undefined;
+    doc[half + 'Notified'] = false;
+    doc.history.push({ at: new Date(), by: who(req), action: 'remove', half, value });
+    if (!doc.openPanna && !doc.closePanna) await doc.deleteOne({ session });
+    else await doc.save({ session });
+    return { prev: value, name: market.name };
+  });
+  logActivity(who(req), 'Removed result', `${name} ${snapshot.marketDate} ${half}`, prev);
   res.json({ ok: true });
 }));
 
@@ -176,9 +210,13 @@ r.post('/results/import', ah(async (req, res) => {
     const m = line.match(/^(\d{4}-\d{2}-\d{2})\s*[,;\s]\s*(\d{3})-(\d{2})-(\d{3})$/);
     if (!m) { errors.push(`Line ${i + 1}: format must be YYYY-MM-DD,123-45-678`); continue; }
     const [, date, open, jodi, close] = m;
-    if (date >= today) { errors.push(`Line ${i + 1}: only past dates can be imported`); continue; }
+    if (!validDate(date) || date >= today) { errors.push(`Line ${i + 1}: only valid past dates can be imported`); continue; }
     if (!isValidPanna(open) || !isValidPanna(close) || !isValidJodi(jodi) || `${ankOf(open)}${ankOf(close)}` !== jodi) { errors.push(`Line ${i + 1}: panna/jodi do not match`); continue; }
-    const r0 = await Result.updateOne({ marketId: market._id, marketDate: date }, { $setOnInsert: { openPanna: open, closePanna: close, openNotified: true, closeNotified: true, publishedBy: who(req), history: [{ at: new Date(), by: who(req), action: 'import', half: 'both', value: `${open}-${jodi}-${close}` }] } }, { upsert: true });
+    const r0 = await withMarket(String(market._id), async (locked, session) => {
+      if (await Round.exists({ marketId: locked._id, date }).session(session)
+        || !reachedCutoff(locked, date, 'close', new Date())) return { upsertedCount: 0 };
+      return Result.updateOne({ marketId: locked._id, marketDate: date }, { $setOnInsert: { openPanna: open, closePanna: close, openNotified: true, closeNotified: true, publishedBy: who(req), history: [{ at: new Date(), by: who(req), action: 'import', half: 'both', value: `${open}-${jodi}-${close}` }] } }, { upsert: true, session });
+    });
     if (r0.upsertedCount) added++; else skipped++;
   }
   logActivity(who(req), 'Imported history', market.name, `${added} added, ${skipped} skipped, ${errors.length} errors`);

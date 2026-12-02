@@ -17,6 +17,15 @@ export function addDays(key, n) {
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 }
 export const weekday = (key) => new Date(`${key}T00:00:00Z`).getUTCDay();
+export const overnight = (market) => toMin(market.closeTime) < toMin(market.openTime);
+export const runningDay = (market, date) => !market.days?.length || market.days.includes(weekday(date));
+
+export function playRoundDate(market, now) {
+  const today = dateKey(now);
+  const previous = addDays(today, -1);
+  return overnight(market) && minutesNow(now) < toMin(market.closeTime) && runningDay(market, previous)
+    ? previous : today;
+}
 
 // ---- panna -----------------------------------------------------------------
 // A panna is 3 digits in ascending order where 0 counts as 10 (e.g. 128, 190, 550, 000).
@@ -60,13 +69,25 @@ export function marketStatus(m, nowMin, wd) {
 export const STATUS_LABEL = { upcoming: 'Upcoming', running: 'Running', closed: 'Closed', holiday: 'Holiday' };
 
 export function publicMarket(m, todayResult, now = new Date()) {
-  const today = dateKey(now);
-  const status = marketStatus(m, minutesNow(now), weekday(today));
+  const date = marketDisplayDate(m, now);
+  const nowMin = minutesNow(now);
+  let status = marketStatus(m, nowMin, weekday(date));
+  if (date < dateKey(now)) status = nowMin < toMin(m.closeTime) ? 'running' : 'closed';
+  else if (status === 'closed' && overnight(m)) status = 'running';
   const result = visibleResult(todayResult, now);
   return {
     id: String(m._id), name: m.name, openTime: m.openTime, closeTime: m.closeTime, days: m.days,
-    status, statusLabel: STATUS_LABEL[status], result, text: result?.text || EMPTY_TEXT,
+    status, statusLabel: STATUS_LABEL[status], date, practice: !!m.practice,
+    playDate: m.practice ? playRoundDate(m, now) : null,
+    closesNextDay: overnight(m), result, text: result?.text || EMPTY_TEXT,
   };
+}
+
+export function marketDisplayDate(m, now) {
+  const today = dateKey(now);
+  const previous = addDays(today, -1);
+  if (overnight(m) && minutesNow(now) < toMin(m.openTime) && runningDay(m, previous)) return previous;
+  return today;
 }
 
 // ---- charts ----------------------------------------------------------------

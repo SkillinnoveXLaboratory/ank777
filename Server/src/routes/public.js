@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { Market, Result, SlotResult } from '../models.js';
-import { addDays, ankOf, chartWeeks, computeStats, dateKey, minutesNow, publicMarket, toMin, visibleResult } from '../results.js';
+import { addDays, ankOf, chartWeeks, computeStats, dateKey, marketDisplayDate, minutesNow, publicMarket, toMin, visibleResult } from '../results.js';
 import { ah, getSettings, httpError } from '../services.js';
 
 const r = Router();
@@ -31,15 +31,16 @@ r.get('/config', ah(async (_req, res) => {
 r.get('/markets', ah(async (_req, res) => {
   const now = new Date();
   const markets = await Market.find({ active: true }).sort({ sortOrder: 1, openTime: 1, name: 1 });
-  const results = await Result.find({ marketDate: dateKey(now), marketId: { $in: markets.map((m) => m._id) } });
-  const byMarket = new Map(results.map((x) => [String(x.marketId), x]));
-  res.json(markets.map((m) => publicMarket(m, byMarket.get(String(m._id)), now)));
+  const today = dateKey(now);
+  const results = await Result.find({ marketDate: { $in: [today, addDays(today, -1)] }, marketId: { $in: markets.map((m) => m._id) } });
+  const byMarket = new Map(results.map((x) => [`${x.marketId}:${x.marketDate}`, x]));
+  res.json(markets.map((m) => publicMarket(m, byMarket.get(`${m._id}:${marketDisplayDate(m, now)}`), now)));
 }));
 
 r.get('/markets/:id', ah(async (req, res) => {
   const now = new Date();
   const m = await findMarket(req.params.id);
-  const today = dateKey(now);
+  const today = marketDisplayDate(m, now);
   const [todayResult, past] = await Promise.all([
     Result.findOne({ marketId: m._id, marketDate: today }),
     Result.find({ marketId: m._id, marketDate: { $lt: today } }).sort({ marketDate: -1 }).limit(15),

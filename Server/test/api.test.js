@@ -1,20 +1,22 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 
 let mongo, server, base;
 const ADMIN = { email: 'admin@test.local', password: 'admin-password-123' };
 
 before(async () => {
-  mongo = await MongoMemoryServer.create();
+  mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
   Object.assign(process.env, {
     NODE_ENV: 'test', MONGODB_URI: mongo.getUri(), JWT_SECRET: 'x'.repeat(40), ADMIN_EMAIL: ADMIN.email, ADMIN_PASSWORD: ADMIN.password,
-    OTP_DEV_MODE: 'true', CORS_ORIGINS: 'http://allowed.test', APP_NAME: 'TestApp',
+    OTP_DEV_MODE: 'true', CORS_ORIGINS: 'http://allowed.test', APP_NAME: 'TestApp', APP_TIMEZONE: 'Asia/Kolkata',
   });
   const { createApp } = await import('../src/app.js');
   const { seed } = await import('../scripts/seed.js');
   await mongoose.connect(process.env.MONGODB_URI);
+  const { Entry, Ledger, Round, Wallet } = await import('../src/practice.js');
+  await Promise.all([Entry, Ledger, Round, Wallet].map((model) => model.init()));
   await seed({ history: 20 });
   server = createApp().listen(0);
   base = `http://127.0.0.1:${server.address().port}`;
@@ -176,7 +178,7 @@ test('starline/jackpot slots, settings, tickets, users, activity', async () => {
 });
 
 test('market management validates and protects history', async () => {
-  const bad = await call('/api/admin/markets', { method: 'POST', token: state.admin, body: { name: 'TEST', openTime: '12:00', closeTime: '11:00' } });
+  const bad = await call('/api/admin/markets', { method: 'POST', token: state.admin, body: { name: 'TEST', openTime: '12:00', closeTime: '12:00' } });
   assert.equal(bad.status, 400);
   const m = await call('/api/admin/markets', { method: 'POST', token: state.admin, body: { name: 'new day', openTime: '12:00', closeTime: '13:00', days: [1, 2, 3] } });
   assert.equal(m.body.name, 'NEW DAY');
@@ -185,4 +187,89 @@ test('market management validates and protects history', async () => {
   await call(`/api/admin/markets/${state.market.id}`, { method: 'PATCH', token: state.admin, body: { active: false } });
   assert.equal((await call('/api/markets')).body.length, 12);
   assert.equal((await call(`/api/markets/${state.market.id}`)).status, 404);
+});
+
+test('practice wallet, all game types, overnight settlement, and audited void', async (t) => {
+  const now = new Date();
+  const { dateKey, addDays } = await import('../src/results.js');
+  const date = addDays(dateKey(now), 1);
+  const clock = (day, time) => Date.parse(`${day}T${time}:00+05:30`);
+  t.mock.timers.enable({ apis: ['Date'], now: clock(date, '20:00') });
+  const { User } = await import('../src/models.js');
+  await User.updateOne({ phone: '9123456780' }, { active: true });
+  const credentials = await call('/api/auth/login', { method: 'POST', body: { phone: '9123456780', password: 'newsecret1' } });
+  assert.equal(credentials.status, 200);
+  const adminLogin = await call('/api/auth/admin/login', { method: 'POST', body: ADMIN });
+  assert.equal(adminLogin.status, 200);
+  const userId = credentials.body.user.id;
+  const admin = (path, method = 'GET', body) => call(`/api/admin/${path}`, { token: adminLogin.body.token, method, body });
+  const play = (path, method = 'GET', body) => call(`/api/play/${path}`, { token: credentials.body.token, method, body });
+  const created = await admin('markets', 'POST', { name: 'Overnight practice', openTime: '22:00', closeTime: '01:00', practice: true });
+  assert.equal(created.status, 201);
+  const marketId = created.body._id;
+  const entry = (game, half, value, key) => ({ marketId, date, game, half, value, requestId: `practice-test-key-${key}` });
+  const publish = (half, panna, publishAt) => admin('results', 'PUT', { marketId, date, half, panna, publishAt });
+  const report = () => admin(`practice/report?marketId=${marketId}&date=${date}`);
+  assert.equal((await play('wallet')).body.balance, 0);
+  assert.equal((await play('entries', 'POST', entry('ank', 'open', '6', 0))).status, 409);
+  const grant = { delta: 100, reason: 'Fixture points', requestId: 'practice-grant-key-1' };
+  assert.equal((await admin(`practice/wallet/${userId}`, 'POST', grant)).body.balance, 100);
+  assert.equal((await admin(`practice/wallet/${userId}`, 'POST', grant)).body.balance, 100);
+  assert.equal((await call(`/api/admin/practice/wallet/${userId}`, { token: credentials.body.token })).status, 401);
+  assert.equal((await publish('open', '123')).status, 409);
+  assert.equal((await play('entries', 'POST', entry('single', 'open', '112', 9))).status, 400);
+  const first = entry('ank', 'open', '6', 1);
+  const duplicate = await Promise.all([play('entries', 'POST', first), play('entries', 'POST', first)]);
+  assert.equal(duplicate[0].status, 201);
+  assert.equal(duplicate[0].body.id, duplicate[1].body.id);
+  for (const pick of [
+    entry('jodi', 'both', '60', 2), entry('single', 'open', '123', 3),
+    entry('double', 'close', '550', 4), entry('triple', 'close', '000', 5),
+    entry('half_open', 'both', '6550', 13), entry('half_close', 'both', '1230', 14),
+    entry('full', 'both', '123550', 15),
+  ]) assert.equal((await play('entries', 'POST', pick)).status, 201);
+  assert.equal((await play('wallet')).body.balance, 20);
+  const contention = await Promise.all([6, 7, 8].map((key) => play('entries', 'POST', entry('ank', 'close', '0', key))));
+  assert.deepEqual(contention.map((row) => row.status).sort(), [201, 201, 409]);
+  assert.equal((await admin(`markets/${marketId}`, 'PATCH', { closeTime: '02:00' })).status, 409);
+  assert.deepEqual((await report()).body.rows, []);
+  assert.equal((await publish('open', '123', new Date(clock(date, '19:59')).toISOString())).status, 400);
+  assert.equal((await publish('open', '123', new Date(clock(date, '22:00')).toISOString())).status, 200);
+  assert.equal((await play(`markets/${marketId}`)).body.open, true);
+  const { settleDue } = await import('../src/practice.js');
+  await settleDue();
+  assert.equal((await play('wallet')).body.balance, 0);
+  t.mock.timers.setTime(clock(date, '22:01'));
+  await settleDue();
+  assert.equal((await play('wallet')).body.balance, 1590);
+  assert.equal((await play('entries', 'POST', entry('jodi', 'both', '60', 12))).status, 409);
+  assert.equal((await publish('close', '550')).status, 409);
+  const nextDay = addDays(date, 1);
+  t.mock.timers.setTime(clock(nextDay, '00:59'));
+  const lateOffer = (await play(`markets/${marketId}`)).body;
+  assert.equal(lateOffer.date, date);
+  assert.equal(lateOffer.closeDate, nextDay);
+  assert.equal(lateOffer.close, true);
+  t.mock.timers.setTime(clock(nextDay, '01:00'));
+  const nextOffer = (await play(`markets/${marketId}`)).body;
+  assert.equal(nextOffer.date, nextDay);
+  assert.equal(nextOffer.closeDate, addDays(nextDay, 1));
+  assert.equal((await publish('close', '550')).status, 200);
+  assert.equal((await publish('close', '550')).status, 200);
+  assert.equal((await play('wallet')).body.balance, 125670);
+  const settled = await report();
+  assert.equal(settled.body.state, 'settled');
+  assert.equal(settled.body.rows[0].count, 2);
+  const display = (await call(`/api/markets/${marketId}`)).body;
+  assert.equal(display.text, '123-60-550');
+  assert.equal(display.date, date);
+  assert.equal(display.playDate, nextDay);
+  assert.equal(display.closesNextDay, true);
+  assert.equal((await publish('close', '000')).status, 409);
+  const voidBody = { marketId, date, reason: 'Source correction' };
+  assert.equal((await admin('practice/void', 'POST', voidBody)).status, 200);
+  assert.equal((await admin('practice/void', 'POST', voidBody)).status, 200);
+  assert.equal((await play('wallet')).body.balance, 100);
+  assert.equal((await report()).body.state, 'void');
+  assert.equal((await publish('close', '000')).status, 200);
 });

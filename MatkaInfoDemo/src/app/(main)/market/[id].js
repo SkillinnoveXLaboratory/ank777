@@ -2,7 +2,7 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-n
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Card, Header, Pill, Section, StateView, Txt } from '../../../components/ui';
+import { Btn, Card, Header, Pill, Section, StateView, Txt } from '../../../components/ui';
 import { dayName, fmt12, fmtDay, fmtLong, isRedJodi, useApi } from '../../../lib/format';
 import { useSession } from '../../../lib/session';
 import { C, G, S, STATUS, shadow } from '../../../lib/theme';
@@ -13,6 +13,8 @@ export default function MarketDetail() {
   const { data: m, error, loading, refreshing, reload, pull } = useApi(`/markets/${id}`, { auth: false, pollMs: 60_000 });
   const st = STATUS[m?.status] || STATUS.closed;
   const r = m?.result;
+  const resultDate = r?.date || m?.date || config?.serverDate;
+  const separatePlayRound = m?.playDate && m.playDate !== resultDate;
   return (
     <View style={{ flex: 1 }}>
       <Header title={m?.name || 'Market'} subtitle={m ? `${fmt12(m.openTime)} – ${fmt12(m.closeTime)}` : ''} />
@@ -21,10 +23,10 @@ export default function MarketDetail() {
           <LinearGradient colors={G.brand} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>
             <View style={styles.bubble} />
             <View style={styles.heroTop}>
-              <Txt w="semibold" size={S.sm}>{config ? `${fmtLong(config.serverDate)} • ${dayName(config.serverDate)}` : 'Today'}</Txt>
+              <Txt w="semibold" size={S.sm}>{resultDate ? fmtLong(resultDate) : 'Market round'}</Txt>
               <Pill label={m.statusLabel} fg={st.fg} bg="#fff" />
             </View>
-            <Txt size={S.sm} color={C.brown} style={{ marginTop: 12 }}>{"Today's Result"}</Txt>
+            <Txt size={S.sm} color={C.brown} style={{ marginTop: 12 }}>Market result</Txt>
             <Txt w="black" size={34} style={{ letterSpacing: 3, lineHeight: 44 }}>{m.text}</Txt>
             <View style={styles.tiles}>
               <Tile label="Open Panna" value={r?.openPanna || '***'} />
@@ -33,7 +35,7 @@ export default function MarketDetail() {
             </View>
             <View style={styles.heroTimes}>
               <View style={styles.row}><Ionicons name="time-outline" size={16} color={C.ink} /><Txt w="semibold" size={S.sm}>Open {fmt12(m.openTime)}</Txt></View>
-              <View style={styles.row}><Ionicons name="time-outline" size={16} color={C.ink} /><Txt w="semibold" size={S.sm}>Close {fmt12(m.closeTime)}</Txt></View>
+              <View style={styles.row}><Ionicons name="time-outline" size={16} color={C.ink} /><Txt w="semibold" size={S.sm}>Close {fmt12(m.closeTime)}{m.closesNextDay ? '\n(next day)' : ''}</Txt></View>
             </View>
           </LinearGradient>
 
@@ -43,6 +45,7 @@ export default function MarketDetail() {
             <Tool icon="stats-chart-outline" label="Statistics" onPress={() => router.push(`/stats?m=${m.id}`)} />
           </View>
 
+          {m.practice && <Btn title={separatePlayRound ? `Play ${fmtDay(m.playDate)} round` : 'Play with demo points'} icon="game-controller-outline" style={{ marginVertical: 12 }} onPress={() => router.push(`/play/${m.id}`)} />}
           <Section title="Previous Results" />
           {m.history.length ? (
             <Card style={{ padding: 0, overflow: 'hidden' }}>

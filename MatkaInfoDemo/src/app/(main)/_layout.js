@@ -9,19 +9,19 @@ import { onNotificationTap, registerPush } from '../../lib/push';
 import { C } from '../../lib/theme';
 
 export default function MainLayout() {
-  const { ready, token, refreshUnread, refreshConfig } = useSession();
+  const { ready, restoreError, retryStartup, token, refreshUnread, refreshConfig } = useSession();
 
   useEffect(() => {
-    if (!token) return undefined;
+    if (!ready || !token) return undefined;
     refreshUnread();
     registerPush(); // silently re-registers if permission was already granted
     const poll = setInterval(refreshUnread, 60_000);
     const sub = AppState.addEventListener('change', (s) => { if (s === 'active') { refreshUnread(); refreshConfig(); } });
     const off = onNotificationTap((data) => router.push(data?.marketId ? `/market/${data.marketId}` : '/notifications'));
     return () => { clearInterval(poll); sub.remove(); off(); };
-  }, [token, refreshUnread, refreshConfig]);
+  }, [ready, token, refreshUnread, refreshConfig]);
 
-  if (!ready) return <Splash />;
+  if (!ready || restoreError) return <Splash error={ready ? restoreError : ''} onRetry={retryStartup} />;
   if (!token) return <Redirect href="/login" />;
   return (
     <DrawerProvider>

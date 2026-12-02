@@ -6,6 +6,7 @@ import publicRoutes from './routes/public.js';
 import authRoutes from './routes/auth.js';
 import meRoutes from './routes/me.js';
 import adminRoutes from './routes/admin.js';
+import { playRoutes, practiceAdmin } from './routes/practice.js';
 
 export function createApp() {
   const app = express();
@@ -23,9 +24,11 @@ export function createApp() {
   app.use(rateLimit({ windowMs: 15 * 60_000, limit: testing ? 10_000 : 900, standardHeaders: true, legacyHeaders: false }));
   const authLimit = rateLimit({ windowMs: 15 * 60_000, limit: testing ? 10_000 : 30, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many attempts. Please try again in a few minutes.' } });
 
-  app.get('/health', (_req, res) => res.json({ ok: true, informationOnly: true }));
+  app.get('/health', (_req, res) => res.json({ ok: true, simulatedPointsOnly: true }));
   app.use('/api/auth', authLimit, authRoutes);
   app.use('/api/me', meRoutes);
+  app.use('/api/play', playRoutes);
+  app.use('/api/admin/practice', practiceAdmin);
   app.use('/api/admin', adminRoutes);
   app.use('/api', publicRoutes);
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found.' }));

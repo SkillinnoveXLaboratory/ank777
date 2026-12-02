@@ -1,13 +1,43 @@
-# Ank777 — implementation contract (v2)
+# Ank777 — implementation contract (v3)
 
 ## Product boundary
 
-Ank777 is an **information-only results app**: market timings, published results,
-historical Jodi/Panna charts, number statistics, notifications and support.
+Ank777 publishes results and runs optional simulated-point games. Points are free,
+non-transferable and have no cash value. No payments, prizes of value, deposits or withdrawals.
+Public statistics describe published results only.
 
-It must never contain a wallet, points, balances, bids, games, entries, payouts,
-deposits, withdrawals, UPI/payment links, or per-number "how much is on each number"
-analytics. Statistics describe published results only and never predict outcomes.
+## Simulated points and admin workflow
+
+1. In Users, open a user and grant or adjust points with a reason. New wallets start
+   at zero. The app shows balance, transaction history, and play history.
+2. In Markets, enable Practice for the selected market. An earlier close time means
+   next day. Each round uses the market's start date and configured service timezone.
+   Open, Jodi and Sangam entries stop at Open. Close entries stop at Close. Running days apply
+   to the market date. The first entry locks the round's schedule.
+3. On a market's detail screen select Single Ank (one digit), Jodi (two digits), or
+   Single/Double/Triple Panna (three ordered digits with respectively three, two, or
+   one distinct digit). Ank and Panna have Open and Close sessions. Every entry costs
+   10 points. A match returns 90/900/1500/3000/9000 points respectively. Half Sangam
+   combines Open Ank + Close Panna or Open Panna + Close Ank for 10,000 points.
+   Full Sangam matches both Pannas for 100,000 points. These credits are demo rules.
+   Each market round accepts up to 200 entries so the entire round can be voided
+   and refunded in one transaction.
+   Starline and Jackpot retain their result displays.
+4. Publish Open Panna then Close Panna using Results. Ank is the digit sum modulo
+   10 and Jodi is the two anks in order. Practice-enabled markets enforce their cutoff
+   before a result becomes public. Scheduled results settle once visible. A transaction
+   applies the status, credits, and ledger together. The server retries unsettled entries.
+5. Use Practice Report after Close and settlement to review totals by game, session,
+   and selection. Active entries and number totals remain hidden. If a played result
+   needs correction, void its entire round with a reason first. The server reverses
+   credits, refunds costs, and records an audit trail atomically. A reversal may leave
+   a negative balance if credited points were spent. No new entries can use that balance.
+6. Verify on an isolated replica set with duplicate and concurrent requests, low
+   balance, cutoff boundaries, midnight rollover, scheduled results and voids. Verify
+   login, grants, play, results and the white-to-custom startup on a rebuilt APK.
+   The native launch screen shows the Ank777 logo on white. The app then renders
+   its custom Splash component. The signed APK workflow checks the generated and
+   packaged branding resources. Expo Go may display its own icon during launch.
 
 ## Workspace layout
 
@@ -102,10 +132,9 @@ panel's URL (and the Expo web URL if used).
 
 ## Verification before handoff
 
-1. `cd Server && npm test` — 17 unit + API tests on an in-memory MongoDB (auth/OTP, publishing,
-   scheduling, corrections, charts, stats, import, slots, settings, tickets, user disable, markets).
+1. `cd Server && npm test` — unit and API tests on an isolated in-memory MongoDB replica set.
 2. `cd admin_panel && npm run build`.
 3. `cd MatkaInfoDemo && npx expo lint && npx expo export --platform android` (and `--platform web`).
 4. Click through: register with OTP → home → market → charts → stats → alerts → support;
    in admin publish open/close and confirm the app updates; edit settings and confirm the app updates.
-5. Confirm no wallet/points/bid/payment code or wording exists and no secrets are committed.
+5. Confirm points remain non-cash and no secrets are committed.

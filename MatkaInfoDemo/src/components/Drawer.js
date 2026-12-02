@@ -34,6 +34,7 @@ function SideDrawer({ open, close }) {
   const go = (href) => { close(); setTimeout(() => router.navigate(href), 120); };
   const items = [
     ['person-circle-outline', 'My Profile', '/profile'],
+    ['wallet-outline', 'Practice Wallet', '/wallet'],
     ...(config?.starline?.enabled ? [['star-outline', `${config.starline.name} Results`, '/slots/starline']] : []),
     ...(config?.jackpot?.enabled ? [['trophy-outline', `${config.jackpot.name} Results`, '/slots/jackpot']] : []),
     ['grid-outline', 'Jodi Chart', '/charts?t=jodi'],
@@ -75,7 +76,7 @@ function SideDrawer({ open, close }) {
             <Txt w="semibold" color={C.red}>Logout</Txt>
           </Pressable>
         </ScrollView>
-        <Txt size={S.xs} color={C.muted} style={[styles.foot, { paddingBottom: insets.bottom + 14 }]}>{config?.appName} • v{Constants.expoConfig?.version || '1.0.0'}{'\n'}For information only</Txt>
+        <Txt size={S.xs} color={C.muted} style={[styles.foot, { paddingBottom: insets.bottom + 14 }]}>{config?.appName} • v{Constants.expoConfig?.version || '1.0.0'}{'\n'}Results and demo points</Txt>
       </Animated.View>
     </Modal>
   );
