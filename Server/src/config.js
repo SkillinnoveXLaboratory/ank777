@@ -17,6 +17,7 @@ export const config = {
   corsOrigins: list(process.env.CORS_ORIGINS),
   appName: process.env.APP_NAME || 'Ank777',
   timezone: process.env.APP_TIMEZONE || 'Asia/Kolkata',
+  upiManualTopUps: process.env.UPI_MANUAL_TOP_UPS === 'true',
   otp: {
     length: Number(process.env.OTP_LENGTH) || 6,
     ttlMinutes: Number(process.env.OTP_TTL_MINUTES) || 5,

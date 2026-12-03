@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity, Bell, CalendarClock, Gamepad2, LayoutDashboard, LifeBuoy, LogOut, Menu, Settings, Star, Store, Trophy, Users } from 'lucide-react';
+import { Activity, Bell, CalendarClock, Gamepad2, Landmark, LayoutDashboard, LifeBuoy, LogOut, Menu, Settings, Star, Store, Trophy, Users } from 'lucide-react';
 import { api, session, setUnauthorizedHandler } from './api';
 import { useAction } from './ui';
 import Dashboard from './pages/Dashboard';
@@ -13,6 +13,7 @@ import SettingsPage from './pages/Settings';
 import ActivityPage from './pages/Activity';
 import PracticeReport from './pages/PracticeReport';
 import Games from './pages/Games';
+import Bank from './pages/Bank';
 
 const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, el: Dashboard },
@@ -23,6 +24,7 @@ const NAV = [
   { id: 'starline', label: 'Starline & Jackpot', icon: Star, el: Slots },
   { id: 'notifications', label: 'Notifications', icon: Bell, el: Notifications },
   { id: 'users', label: 'Users', icon: Users, el: UsersPage },
+  { id: 'bank', label: 'Bank', icon: Landmark, el: Bank },
   { id: 'tickets', label: 'Support', icon: LifeBuoy, el: Tickets },
   { id: 'settings', label: 'App Settings', icon: Settings, el: SettingsPage },
   { id: 'activity', label: 'Activity Log', icon: Activity, el: ActivityPage },

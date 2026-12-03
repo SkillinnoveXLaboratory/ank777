@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
-import { Btn, Card, ErrorText, Field, Header, Segmented, StateView, Txt } from '../../components/ui';
+import { Btn, Card, ErrorText, Header, Segmented, StateView, Txt } from '../../components/ui';
+import PointAmountFields from '../../components/PointAmountFields';
+import UpiResultPreview from '../../components/UpiResultPreview';
+import UpiTopUps from '../../components/UpiTopUps';
 import { api } from '../../lib/api';
 import { useApi } from '../../lib/format';
 import { useSession } from '../../lib/session';
@@ -13,8 +16,7 @@ const labels = {
   sp_motor: 'SP Motor', dp_motor: 'DP Motor',
   half_open: 'Half Sangam · Open Ank', half_close: 'Half Sangam · Close Ank', full: 'Full Sangam',
 };
-const kinds = { top_up: 'Points added', adjustment: 'Admin adjustment', entry: 'Entry cost', win: 'Win credit', reversal: 'Win reversal', refund: 'Entry refund' };
-const presets = [[300, 500], [1000, 10000]];
+const kinds = { top_up: 'Points added', upi_credit: 'UPI top-up approved', adjustment: 'Admin adjustment', entry: 'Entry cost', win: 'Win credit', reversal: 'Win reversal', refund: 'Entry refund' };
 
 function AddPoints({ userId, onAdded }) {
   const { token } = useSession();
@@ -78,18 +80,7 @@ function AddPoints({ userId, onAdded }) {
       {pending ? (
         <Txt size={S.sm}>Pending addition of {pending.points.toLocaleString()} points.</Txt>
       ) : (
-        <>
-          {presets.map((row) => (
-            <View key={row[0]} style={{ flexDirection: 'row', gap: 8 }}>
-              {row.map((preset) => (
-                <Btn key={preset} title={preset.toLocaleString()} kind={validAmount && points === preset ? 'primary' : 'outline'}
-                  onPress={() => selectAmount(String(preset))} disabled={!ready || busy} small style={{ flex: 1 }} />
-              ))}
-            </View>
-          ))}
-          <Field value={amount} onChangeText={selectAmount} keyboardType="number-pad" placeholder="Or enter a custom amount"
-            accessibilityLabel="Custom points amount" editable={ready && !busy} />
-        </>
+        <PointAmountFields amount={amount} onChange={selectAmount} disabled={!ready || busy} maxPoints={1_000_000_000} />
       )}
       <ErrorText>{error || (amount && !validAmount ? 'Enter a whole number from 1 to 1,000,000,000.' : '')}</ErrorText>
       {!!message && <Txt w="semibold" size={S.sm} accessibilityLiveRegion="polite">{message}</Txt>}
@@ -103,13 +94,14 @@ export default function Wallet() {
   const [tab, setTab] = useState('ledger');
   const wallet = useApi('/play/wallet', { pollMs: 30_000 });
   const entries = useApi('/play/entries', { pollMs: 30_000 });
+  const upi = useApi('/play/wallet/upi', { pollMs: 30_000 });
   const [older, setOlder] = useState(null);
   const [pageError, setPageError] = useState('');
   const [paging, setPaging] = useState(false);
   const selected = tab === 'ledger' ? wallet : entries;
   const cursor = older ? older.next : selected.data?.next;
   const rows = [...new Map([...(selected.data?.rows || []), ...(older?.rows || [])].map((row) => [row._id, row])).values()];
-  const refresh = () => { setOlder(null); setPageError(''); return Promise.all([wallet.pull(), entries.pull()]); };
+  const refresh = () => { setOlder(null); setPageError(''); return Promise.all([wallet.pull(), entries.pull(), upi.pull()]); };
   const more = async () => {
     setPaging(true);
     setPageError('');
@@ -123,13 +115,17 @@ export default function Wallet() {
   return (
     <View style={{ flex: 1 }}>
       <Header title="Practice Wallet" />
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 12 }} refreshControl={<RefreshControl refreshing={wallet.refreshing || entries.refreshing} onRefresh={refresh} tintColor={C.orange} />}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 12 }} refreshControl={<RefreshControl refreshing={wallet.refreshing || entries.refreshing || upi.refreshing} onRefresh={refresh} tintColor={C.orange} />}>
         <Card>
-          <Txt color={C.muted}>Demo point balance</Txt>
+          <Txt color={C.muted}>{upi.data?.enabled ? 'Point balance' : 'Demo point balance'}</Txt>
           <Txt w="black" size={S.xl}>{wallet.data ? wallet.data.balance.toLocaleString() : '—'}</Txt>
-          <Txt size={S.sm} color={C.muted}>Demo points are free and have no cash value.</Txt>
+          <Txt size={S.sm} color={C.muted}>{upi.data?.enabled ? 'UPI top-ups appear in your balance after review.' : 'Demo points are free and have no cash value.'}</Txt>
         </Card>
-        {user?.id && <AddPoints key={user.id} userId={user.id} onAdded={wallet.reload} />}
+        {user?.id && (upi.data?.enabled === false || (!upi.data && !!upi.error))
+          && <AddPoints key={user.id} userId={user.id} onAdded={wallet.reload} />}
+        {user?.id && !!(upi.data?.enabled || upi.data?.orders?.length)
+          && <UpiTopUps key={user.id} userId={user.id} data={upi.data} onChanged={() => Promise.all([upi.reload(), wallet.reload()])} />}
+        {__DEV__ && <UpiResultPreview />}
         <Btn kind="outline" title="Browse markets" onPress={() => router.navigate('/home')} />
         <Segmented options={[[ 'ledger', 'Transactions' ], [ 'entries', 'Game history' ]]} value={tab} onChange={(value) => { if (!paging && value !== tab) { setTab(value); setOlder(null); setPageError(''); } }} />
         <StateView loading={selected.loading && !selected.data} error={selected.error} onRetry={refresh} empty={selected.data && !rows.length ? 'No activity yet.' : undefined} />

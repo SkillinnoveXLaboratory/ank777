@@ -24,7 +24,7 @@ export function createApp() {
   app.use(rateLimit({ windowMs: 15 * 60_000, limit: testing ? 10_000 : 900, standardHeaders: true, legacyHeaders: false }));
   const authLimit = rateLimit({ windowMs: 15 * 60_000, limit: testing ? 10_000 : 30, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many attempts. Please try again in a few minutes.' } });
 
-  app.get('/health', (_req, res) => res.json({ ok: true, simulatedPointsOnly: true }));
+  app.get('/health', (_req, res) => res.json({ ok: true, simulatedPointsOnly: !config.upiManualTopUps }));
   app.use('/api/auth', authLimit, authRoutes);
   app.use('/api/me', meRoutes);
   app.use('/api/play', playRoutes);

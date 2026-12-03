@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { config } from './config.js';
 import { Market, Result, User } from './models.js';
 import { dateKey, visibleResult } from './results.js';
 import { cost, games, currentRound, motorCoverage, practiceWindow, reachedCutoff, runningDay, sortMotorDigits, validPick, winningValue } from './practice-rules.js';
@@ -24,7 +25,7 @@ entrySchema.index({ userId: 1, requestId: 1 }, { unique: true });
 entrySchema.index({ userId: 1, _id: -1 });
 const ledgerSchema = new Schema({
   userId: ref, delta: Number, balance: Number, kind: String, reason: String, actor: String,
-  entryId: ref, requestId: String,
+  entryId: ref, requestId: String, paymentOrderId: ref,
 }, { timestamps: true });
 ledgerSchema.index({ userId: 1, _id: -1 });
 ledgerSchema.index({ userId: 1, requestId: 1 }, { unique: true, partialFilterExpression: { requestId: { $type: 'string' } } });
@@ -74,6 +75,7 @@ export async function walletPage(userId, cursor) {
 }
 
 export async function addPracticePoints(userId, { points, requestId } = {}) {
+  if (config.upiManualTopUps) throw httpError(409, 'Add points from the UPI checkout.');
   if (!Number.isSafeInteger(points) || points < 1 || points > walletLimit || !validRequest(requestId)) {
     throw httpError(400, 'Enter a whole number from 1 to 1,000,000,000 points and a valid request ID.');
   }

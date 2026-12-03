@@ -16,7 +16,8 @@ before(async () => {
   const { seed } = await import('../scripts/seed.js');
   await mongoose.connect(process.env.MONGODB_URI);
   const { Entry, Ledger, Round, Wallet } = await import('../src/practice.js');
-  await Promise.all([Entry, Ledger, Round, Wallet].map((model) => model.init()));
+  const { UpiTopUp } = await import('../src/upi-top-ups.js');
+  await Promise.all([Entry, Ledger, Round, Wallet, UpiTopUp].map((model) => model.init()));
   await seed({ history: 20 });
   server = createApp().listen(0);
   base = `http://127.0.0.1:${server.address().port}`;
@@ -90,6 +91,45 @@ test('admin login and route protection', async () => {
   assert.equal(d.status, 200);
   assert.equal(d.body.markets, 13);
   assert.equal(d.body.users, 1);
+});
+
+test('only admins can save and update the private merchant UPI configuration', async () => {
+  const path = '/api/admin/bank';
+  const form = { merchantName: '  Demo Merchant  ', upiId: '  fixture@bank  ' };
+  assert.equal((await call(path, { token: state.token })).status, 401);
+  assert.equal((await call(path, { method: 'PUT', token: state.token, body: form })).status, 401);
+  assert.deepEqual((await call(path, { token: state.admin })).body, { merchantName: '', upiId: '' });
+  assert.equal((await call(path, { method: 'PUT', token: state.admin, body: { ...form, upiId: 'upi://pay' } })).status, 400);
+  const saved = await call(path, { method: 'PUT', token: state.admin, body: form });
+  assert.deepEqual(saved, { status: 200, body: { merchantName: 'Demo Merchant', upiId: 'fixture@bank' } });
+  assert.deepEqual((await call(path, { token: state.admin })).body, saved.body);
+  const updated = await call(path, { method: 'PUT', token: state.admin, body: { ...saved.body, upiId: 'second@bank' } });
+  assert.equal((await call(path, { token: state.admin })).body.upiId, updated.body.upiId);
+  assert.equal((await call('/api/config')).body.merchantUpi, undefined);
+  assert.equal((await call('/api/admin/settings', { token: state.admin })).body.merchantUpi, undefined);
+});
+
+test('bank account settings preserve account digits and expose only the last four to admins', async () => {
+  const { Settings } = await import('../src/models.js');
+  const path = '/api/admin/bank/account';
+  const account = { accountHolder: ' Test Holder ', bankName: 'Test Bank', ifsc: 'test0001234', accountNumber: '0001234567' };
+  const save = (body, token = state.admin) => call(path, { method: 'PUT', token, body });
+  const read = (token = state.admin) => call(path, { token });
+  assert.equal((await read(state.token)).status, 401);
+  assert.equal((await save(account, state.token)).status, 401);
+  assert.equal((await save({ ...account, ifsc: 'abcd1123456' })).status, 400);
+  assert.equal((await save({ ...account, accountNumber: '' })).status, 400);
+  assert.equal((await save({ ...account, accountNumber: 1234567 })).status, 400);
+
+  const expected = { accountHolder: 'Test Holder', bankName: 'Test Bank', ifsc: 'TEST0001234', accountLast4: '4567' };
+  assert.deepEqual(await save(account), { status: 200, body: expected });
+  assert.deepEqual((await read()).body, expected);
+  assert.deepEqual((await save({ ...expected, bankName: 'Updated Bank' })).body, { ...expected, bankName: 'Updated Bank' });
+  const document = await Settings.findOne({ key: 'app' }).select('+bankAccount');
+  assert.equal(document.bankAccount.accountNumber, '0001234567');
+  assert.deepEqual((await save({ ...expected, accountNumber: '0012222222' })).body, { ...expected, accountLast4: '2222' });
+  assert.equal((await call('/api/config')).body.bankAccount, undefined);
+  assert.equal((await call('/api/admin/settings', { token: state.admin })).body.bankAccount, undefined);
 });
 
 test('admin publishes open then close; app sees it and gets notified', async () => {
@@ -443,4 +483,69 @@ test('Motor entries charge per covered Panna, report the load, settle once and r
   assert.equal((await offer()).date, nextDay);
   assert.equal((await publicDetail()).entryWindow.open, true);
   assert.equal((await play('entries', 'POST', nextEntry)).status, 201);
+});
+
+test('UPI returns are reported automatically and verified deposits credit the correct wallet once', async (t) => {
+  const { config } = await import('../src/config.js');
+  const { User } = await import('../src/models.js');
+  const { adminToken, userToken } = await import('../src/services.js');
+  const user = await User.findOne({ phone: '9123456780' });
+  const other = await User.findOne({ _id: { $ne: user._id }, active: true });
+  const token = userToken(user);
+  const otherToken = userToken(other);
+  const admin = adminToken();
+  const path = '/api/play/wallet/upi';
+  const adminPath = '/api/admin/bank/top-ups';
+  const body = { points: 300, requestId: 'create-upi-fixture-123' };
+  const create = (value = body) => call(path, { method: 'POST', token, body: value });
+  const wallet = () => call('/api/play/wallet', { token });
+  const originalSetting = config.upiManualTopUps;
+  t.after(() => { config.upiManualTopUps = originalSetting; });
+  config.upiManualTopUps = false;
+  assert.equal((await create()).status, 403);
+  assert.equal((await call(path, { token })).body.enabled, false);
+  config.upiManualTopUps = true;
+  assert.equal((await call('/api/play/wallet/top-up', { method: 'POST', token, body })).status, 409);
+  const originalBalance = (await wallet()).body.balance;
+  const created = await create();
+  assert.equal(created.status, 201);
+  const { id, upiUrl } = created.body;
+  assert.equal(new URL(upiUrl).searchParams.get('am'), '300.00');
+  assert.equal(new URL(upiUrl).searchParams.get('tr'), id);
+  assert.equal(new URL(upiUrl).searchParams.get('pa'), 'second@bank');
+  assert.equal((await create()).body.id, id);
+  assert.equal((await create({ ...body, points: 500 })).status, 409);
+  const report = (access = token) => call(`${path}/${id}/return`, {
+    method: 'PUT', token: access, body: { status: 'SUCCESS', reference: 'TXN1234567', points: 50000 },
+  });
+  assert.equal((await report(otherToken)).status, 404);
+  assert.equal((await report()).body.reportedStatus, 'SUCCESS');
+  assert.equal((await report()).body.id, id);
+  assert.equal((await wallet()).body.balance, originalBalance);
+  assert.equal((await call(adminPath, { token })).status, 401);
+  const queue = (await call(adminPath, { token: admin })).body.orders;
+  const pending = queue.find((row) => row.id === id);
+  assert.equal(pending.reportedReference, 'TXN1234567');
+  assert.equal(pending.approvedAt, null);
+  assert.equal(pending.user.phone, user.phone);
+  assert.equal((await call(path, { token: otherToken })).body.orders.some((order) => order.id === id), false);
+
+  const proof = { receivedPaise: 30000, bankReference: 'BANK9000123' };
+  const approve = (orderId, value = proof, access = admin) => call(`${adminPath}/${orderId}/approve`, {
+    method: 'POST', token: access, body: value,
+  });
+  assert.equal((await approve(id, proof, token)).status, 401);
+  assert.equal((await approve(id, { receivedPaise: 30000 })).status, 400);
+  assert.equal((await approve(id, { ...proof, receivedPaise: 300 })).status, 409);
+  for (const result of await Promise.all([approve(id), approve(id)])) {
+    assert.equal(result.status, 200);
+    assert.ok(result.body.approvedAt);
+  }
+  const second = await create({ ...body, requestId: 'create-upi-fixture-456' });
+  assert.equal(second.status, 201);
+  assert.equal((await approve(second.body.id, { ...proof, bankReference: 'bank9000123' })).status, 409);
+  const verified = (await wallet()).body;
+  assert.equal(verified.balance, originalBalance + 300);
+  assert.equal(verified.rows.filter((row) => row.kind === 'upi_credit' && String(row.paymentOrderId) === id).length, 1);
+  assert.equal((await call(`${adminPath}?status=approved`, { token: admin })).body.orders.find((row) => row.id === id).bankReference, proof.bankReference);
 });

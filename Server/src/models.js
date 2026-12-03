@@ -91,10 +91,16 @@ otpSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 const faqSchema = new Schema({ q: String, a: String }, { _id: false });
 const bannerSchema = new Schema({ title: String, imageUrl: String, link: String, active: { type: Boolean, default: true } }, { _id: false });
 const slotGameSchema = new Schema({ enabled: { type: Boolean, default: true }, name: String, times: [String] }, { _id: false });
+const merchantUpiSchema = new Schema({ merchantName: String, upiId: String }, { _id: false });
+const bankAccountSchema = new Schema({
+  accountHolder: String, bankName: String, accountNumber: String, ifsc: String,
+}, { _id: false });
 
 // Singleton holding everything the app displays that an admin can change.
 const settingsSchema = new Schema({
   key: { type: String, default: 'app', unique: true },
+  merchantUpi: { type: merchantUpiSchema, select: false },
+  bankAccount: { type: bankAccountSchema, select: false },
   appName: String,
   tagline: { type: String, default: 'Results • Charts • Number Stats' },
   announcement: { type: String, default: '' },

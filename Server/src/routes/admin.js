@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
-import { Activity, DATE, Market, Notification, Result, SlotResult, Ticket, TIME, User } from '../models.js';
+import { Activity, DATE, Market, Notification, Result, Settings, SlotResult, Ticket, TIME, User } from '../models.js';
 import { addDays, ankOf, dateKey, isValidJodi, isValidPanna, marketDisplayDate, minutesNow, publicMarket, visibleResult } from '../results.js';
 import { ah, cleanUser, getSettings, httpError, logActivity, notify, notifyDueResults, requireAdmin } from '../services.js';
 import { checkPublication, Round, settleRound, validDate, withMarket } from '../practice.js';
 import { currentRound, reachedCutoff } from '../practice-rules.js';
+import { approveUpiTopUp, UpiTopUp, upiTopUpConfig, upiTopUpView } from '../upi-top-ups.js';
 
 const r = Router();
 r.use(requireAdmin);
@@ -291,6 +292,102 @@ r.put('/settings', ah(async (req, res) => {
   await s.save();
   logActivity(who(req), 'Updated settings', Object.keys(b).join(', '));
   res.json(s);
+}));
+
+// ---- bank -------------------------------------------------------------------
+r.get('/bank', ah(async (_req, res) => {
+  const settings = await Settings.findOne({ key: 'app' }).select('+merchantUpi').lean();
+  res.set('Cache-Control', 'no-store');
+  res.json(settings?.merchantUpi ?? { merchantName: '', upiId: '' });
+}));
+
+r.put('/bank', ah(async (req, res) => {
+  const merchantName = typeof req.body?.merchantName === 'string' ? req.body.merchantName.trim() : '';
+  const upiId = typeof req.body?.upiId === 'string' ? req.body.upiId.trim() : '';
+  if (!merchantName || merchantName.length > 80 || /[\x00-\x1f\x7f]/u.test(merchantName)) {
+    throw httpError(400, 'Enter a merchant display name of up to 80 characters.');
+  }
+  if (upiId.length > 160 || !/^[a-z0-9][a-z0-9._+-]*@[a-z0-9][a-z0-9.-]*$/i.test(upiId)) {
+    throw httpError(400, 'Enter a merchant UPI ID in the format name@provider.');
+  }
+  const settings = await getSettings();
+  const merchantUpi = { merchantName, upiId };
+  await Settings.updateOne({ _id: settings._id }, { $set: { merchantUpi } });
+  await logActivity(who(req), 'Updated merchant UPI details');
+  res.set('Cache-Control', 'no-store');
+  res.json(merchantUpi);
+}));
+
+function bankAccountFields(account) {
+  return {
+    accountHolder: account?.accountHolder ?? '',
+    bankName: account?.bankName ?? '',
+    ifsc: account?.ifsc ?? '',
+    accountLast4: account?.accountNumber?.slice(-4) ?? '',
+  };
+}
+
+r.get('/bank/account', ah(async (_req, res) => {
+  const settings = await Settings.findOne({ key: 'app' }).select('+bankAccount').lean();
+  res.set('Cache-Control', 'no-store');
+  res.json(bankAccountFields(settings?.bankAccount));
+}));
+
+r.put('/bank/account', ah(async (req, res) => {
+  const input = (name) => typeof req.body?.[name] === 'string' ? req.body[name].trim() : '';
+  const accountHolder = input('accountHolder');
+  const bankName = input('bankName');
+  const ifsc = input('ifsc').toUpperCase();
+  const accountNumber = input('accountNumber');
+  if (!accountHolder || !bankName || [accountHolder, bankName].some((name) => name.length > 120 || /[\x00-\x1f\x7f]/u.test(name))) {
+    throw httpError(400, 'Enter the account holder and bank name.');
+  }
+  if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) throw httpError(400, 'Enter a valid 11-character IFSC.');
+  if (req.body?.accountNumber != null && typeof req.body.accountNumber !== 'string') {
+    throw httpError(400, 'Enter the account number as digits.');
+  }
+  if (accountNumber && !/^\d{5,32}$/.test(accountNumber)) throw httpError(400, 'Enter a valid account number using digits only.');
+
+  const { _id } = await getSettings();
+  const saved = await Settings.findOneAndUpdate(
+    { _id, ...(!accountNumber && { 'bankAccount.accountNumber': { $exists: true } }) },
+    { $set: {
+      'bankAccount.accountHolder': accountHolder,
+      'bankAccount.bankName': bankName,
+      'bankAccount.ifsc': ifsc,
+      ...(accountNumber && { 'bankAccount.accountNumber': accountNumber }),
+    } },
+    { new: true },
+  ).select('+bankAccount').lean();
+  if (!saved) throw httpError(400, 'Enter the account number for the first save.');
+  await logActivity(who(req), 'Updated bank account details');
+  res.set('Cache-Control', 'no-store');
+  res.json(bankAccountFields(saved.bankAccount));
+}));
+
+r.get('/bank/top-ups', ah(async (req, res) => {
+  const approved = req.query.status === 'approved';
+  const limit = 30;
+  const filter = { approvedAt: { $exists: approved } };
+  if (req.query.before) filter._id = { $lt: oid(req.query.before, 'Page') };
+  const [checkout, orders] = await Promise.all([
+    upiTopUpConfig(),
+    UpiTopUp.find(filter).sort({ _id: -1 }).limit(limit + 1).populate('userId', 'name phone').lean(),
+  ]);
+  res.set('Cache-Control', 'no-store');
+  res.json({
+    ...checkout,
+    orders: orders.slice(0, limit).map((order) => ({
+      ...upiTopUpView(order), user: order.userId,
+      reportedReference: order.reportedReference, bankReference: order.bankReference,
+      approvedBy: order.approvedBy, upiId: order.upiId,
+    })),
+    next: orders.length > limit ? String(orders[limit - 1]._id) : null,
+  });
+}));
+
+r.post('/bank/top-ups/:id/approve', ah(async (req, res) => {
+  res.json(await approveUpiTopUp(req.params.id, req.body, who(req)));
 }));
 
 // ---- users -------------------------------------------------------------------

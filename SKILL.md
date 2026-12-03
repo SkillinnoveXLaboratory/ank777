@@ -2,9 +2,18 @@
 
 ## Product boundary
 
-Ank777 publishes results and runs optional simulated-point games. Points are free,
-non-transferable and have no cash value. No payments, prizes of value, deposits or withdrawals.
-Public statistics describe published results only.
+Ank777 publishes results and runs optional practice games. Points are non-transferable
+and cannot be withdrawn. The default mode grants free demo points. Public statistics
+describe published results only.
+
+The optional Android UPI checkout is disabled by default. Enable
+`UPI_MANUAL_TOP_UPS=true` only for a receiving account and use case approved for
+this activity. Checkout quotes one point per rupee and disables self-service free
+credits while active. The app sends the activity result and any reference it receives.
+In Admin > Bank > UPI top-ups, match the actual incoming deposit, enter the received
+amount and bank statement reference, and approve. The server records the reviewer
+and credits the wallet in one transaction. Pending orders remain reviewable after
+checkout is switched off.
 
 ## Simulated points and admin workflow
 

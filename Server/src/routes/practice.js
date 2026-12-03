@@ -5,6 +5,7 @@ import { games, pannas, reachedCutoff } from '../practice-rules.js';
 import { deleteNumber, pageNumbers, saveNumber } from '../practice-numbers.js';
 import { addPracticePoints, adjustPoints, Entry, offer, placeEntry, Round, validDate, validId, voidRound, walletPage } from '../practice.js';
 import { ah, httpError, logActivity, requireAdmin, requireUser } from '../services.js';
+import { createUpiTopUp, maxUpiTopUpPoints, recordUpiReturn, UpiTopUp, upiTopUpConfig, upiTopUpView } from '../upi-top-ups.js';
 
 export const playRoutes = Router();
 playRoutes.use(requireUser);
@@ -17,6 +18,20 @@ playRoutes.get('/wallet', ah(async (req, res) => res.json(await walletPage(req.u
 playRoutes.post('/wallet/top-up', ah(async (req, res) => {
   const row = await addPracticePoints(req.user._id, req.body);
   res.json({ points: row.delta });
+}));
+playRoutes.get('/wallet/upi', ah(async (req, res) => {
+  const [state, orders] = await Promise.all([
+    upiTopUpConfig(), UpiTopUp.find({ userId: req.user._id }).sort({ _id: -1 }).limit(20).lean(),
+  ]);
+  res.set('Cache-Control', 'no-store');
+  res.json({ ...state, maxPoints: maxUpiTopUpPoints, orders: orders.map(upiTopUpView) });
+}));
+playRoutes.post('/wallet/upi', ah(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.status(201).json(await createUpiTopUp(req.user._id, req.body));
+}));
+playRoutes.put('/wallet/upi/:id/return', ah(async (req, res) => {
+  res.json(await recordUpiReturn(req.user._id, req.params.id, req.body));
 }));
 playRoutes.get('/entries', ah(async (req, res) => {
   const filter = { userId: req.user._id, ...(validId(req.query.before) ? { _id: { $lt: req.query.before } } : {}) };

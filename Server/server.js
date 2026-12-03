@@ -4,10 +4,11 @@ import { createApp } from './src/app.js';
 import { getSettings, notifyDueResults } from './src/services.js';
 import { Entry, Ledger, Round, Wallet, settleDue } from './src/practice.js';
 import { Result } from './src/models.js';
+import { UpiTopUp } from './src/upi-top-ups.js';
 
 assertConfig();
 await mongoose.connect(config.mongoUri);
-await Promise.all([Entry, Ledger, Round, Wallet, Result].map((model) => model.init()));
+await Promise.all([Entry, Ledger, Round, Wallet, Result, UpiTopUp].map((model) => model.init()));
 await getSettings(); // make sure the settings document exists
 
 const app = createApp();
