@@ -4,7 +4,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { Btn, Card, ErrorText, Header, Segmented, StateView, Txt } from '../../../components/ui';
 import { PracticeGameGrid, PracticeNumberPicker } from '../../../components/PracticePicker';
 import { api } from '../../../lib/api';
-import { fmt12, fmtDay, fmtLong, useApi } from '../../../lib/format';
+import { fmt12, fmtDay, fmtLong, nextPracticeLabel, practiceEntryLabel, useApi } from '../../../lib/format';
 import { useSession } from '../../../lib/session';
 import { getItem, removeItem, setItem } from '../../../lib/storage';
 import { C, S } from '../../../lib/theme';
@@ -42,8 +42,7 @@ export default function Practice() {
   const offer = useApi(`/play/markets/${id}`, { pollMs: 15_000 });
   const wallet = useApi('/play/wallet', { pollMs: 30_000 });
   const [game, setGame] = useState('ank');
-  const [half, setHalf] = useState(null);
-  const [value, setValue] = useState('');
+  const [selection, setSelection] = useState(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(null);
@@ -63,6 +62,10 @@ export default function Practice() {
   }, [key]);
 
   const data = offer.data;
+  const currentSelection = selection?.date === data?.date ? selection : null;
+  const half = currentSelection?.half;
+  const value = currentSelection?.value ?? '';
+  const entriesOpen = !!(data?.open || data?.close);
   const rule = data?.games[game];
   const session = game === 'jodi' || rule?.paired ? 'both' : (half || (data?.close && !data?.open ? 'close' : 'open'));
   const valid = validNumber(game, rule, value, data?.pannas);
@@ -70,7 +73,7 @@ export default function Practice() {
   const entryCost = rule?.motor ? data.cost * coverage.length : data?.cost;
   const canSubmit = restoredKey === key && data?.[session] && valid && entryCost > 0
     && !!wallet.data && wallet.data.balance >= entryCost;
-  const changeValue = (next) => { setValue(next); setError(''); setMessage(''); };
+  const changeValue = (next) => { setSelection({ date: data.date, half, value: next }); setError(''); setMessage(''); };
   const changeGame = (next) => { if (next !== game) { setGame(next); changeValue(''); } };
   const openPicker = (next) => {
     changeGame(next);
@@ -92,7 +95,7 @@ export default function Practice() {
       const entry = await api('/play/entries', { method: 'POST', body, token });
       await removeItem(key);
       setPending(null);
-      setValue('');
+      setSelection(null);
       setMessage(`Entry recorded for ${body.value}. Cost ${entry.cost} pts.`);
       await Promise.all([wallet.reload(), offer.reload()]);
     } catch (failure) {
@@ -101,6 +104,7 @@ export default function Practice() {
         setPending(null);
       }
       setError(failure.message);
+      if (failure.status === 409) await offer.reload();
     } finally {
       sending.current = false;
       setBusy(false);
@@ -116,24 +120,28 @@ export default function Practice() {
         {pending && restoredKey === key && <Card><Txt>Check your entry for {pending.value} on {pending.date}. Retrying will use the same entry ID.</Txt><Btn title="Check or retry entry" loading={busy} onPress={submit} /></Card>}
         <StateView loading={offer.loading && !data} error={offer.error || wallet.error} onRetry={() => { offer.reload(); wallet.reload(); }} />
         {data && rule && !pending && (
+          <Card style={{ gap: 6 }}>
+            <Txt w="bold">Round {fmtLong(data.date)}</Txt>
+            <Txt w="semibold" color={entriesOpen ? C.green : C.sub}>{practiceEntryLabel(data)}</Txt>
+            <Txt size={S.sm} color={C.sub}>Open cutoff {fmt12(data.openTime)} · Close cutoff {fmt12(data.closeTime)}{data.closeDate && data.closeDate !== data.date ? ` on ${fmtDay(data.closeDate)}` : ''}</Txt>
+            {!!data.nextRound && <Txt w="semibold" size={S.sm}>{nextPracticeLabel(data.nextRound)}</Txt>}
+            <Txt w="semibold">Balance {wallet.data?.balance?.toLocaleString() ?? '—'} demo pts</Txt>
+          </Card>
+        )}
+        {data && rule && entriesOpen && !pending && (
           <>
-            <Card style={{ gap: 6 }}>
-              <Txt w="bold">Round {fmtLong(data.date)}</Txt>
-              <Txt size={S.sm} color={C.sub}>Open cutoff {fmt12(data.openTime)} · Close cutoff {fmt12(data.closeTime)}{data.closeDate && data.closeDate !== data.date ? ` on ${fmtDay(data.closeDate)}` : ''}</Txt>
-              <Txt w="semibold">Balance {wallet.data?.balance?.toLocaleString() ?? '—'} demo pts</Txt>
-            </Card>
             <Txt w="bold" size={S.md}>Choose a game</Txt>
             <PracticeGameGrid games={data.games} selected={game} onChange={openPicker} />
             <View onLayout={(event) => { pickerTop.current = event.nativeEvent.layout.y; }}>
               <Card style={{ gap: 12 }}>
                 <Txt w="bold" size={S.md}>{rule.label}</Txt>
                 {session !== 'both' && <Segmented options={[[ 'open', 'Open' ], [ 'close', 'Close' ]]} value={session}
-                  onChange={(next) => { setHalf(next); setError(''); }} />}
+                  onChange={(next) => { setSelection({ date: data.date, half: next, value }); setError(''); }} />}
                 {(game === 'half_open' || game === 'half_close') && (
                   <Segmented options={[[ 'half_open', 'Open Ank' ], [ 'half_close', 'Close Ank' ]]} value={game} onChange={changeGame} />
                 )}
                 <Txt size={S.sm}>{gameHelp[game]}</Txt>
-                <PracticeNumberPicker key={game} game={game} rule={rule} value={value} onChange={changeValue} />
+                <PracticeNumberPicker key={`${data.date}:${game}`} game={game} rule={rule} value={value} onChange={changeValue} />
                 {!!value && <Txt size={S.sm} w="semibold">Selection {value}</Txt>}
                 {!!value && !valid && value.length >= (rule.minDigits ?? rule.digits) && (
                   <ErrorText>Enter a valid number for {rule.label}.</ErrorText>
@@ -142,7 +150,7 @@ export default function Practice() {
                 <Txt size={S.sm}>Match credit {rule.award.toLocaleString()} demo pts
                   {wallet.data && entryCost > 0 ? ` · After entry ${(wallet.data.balance - entryCost).toLocaleString()} pts` : ''}
                 </Txt>
-                <Btn title={!data[session] ? 'Session closed' : entryCost > 0 ? `Confirm entry · ${entryCost.toLocaleString()} pts` : 'Confirm entry'}
+                <Btn title={!data[session] ? `${session === 'close' ? 'Close' : 'Open'} cutoff passed` : entryCost > 0 ? `Confirm entry · ${entryCost.toLocaleString()} pts` : 'Confirm entry'}
                   loading={busy} disabled={!canSubmit} onPress={submit} />
                 {wallet.data && entryCost > wallet.data.balance && <Txt size={S.sm}>Insufficient demo points.</Txt>}
                 <Txt size={S.xs} color={C.sub}>Administrators can review selections before choosing the practice result.</Txt>

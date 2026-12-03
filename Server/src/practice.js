@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 import { Market, Result, User } from './models.js';
 import { dateKey, visibleResult } from './results.js';
-import { cost, games, currentRound, motorCoverage, reachedCutoff, runningDay, sortMotorDigits, validPick, winningValue } from './practice-rules.js';
+import { cost, games, currentRound, motorCoverage, practiceWindow, reachedCutoff, runningDay, sortMotorDigits, validPick, winningValue } from './practice-rules.js';
 import { httpError } from './services.js';
 
 const { Schema, model } = mongoose;
@@ -108,13 +108,7 @@ export async function offer(market, now = new Date(), session = null) {
   const date = currentRound(market, now);
   const round = await Round.findOne({ marketId: market._id, date }).session(session);
   const result = await Result.findOne({ marketId: market._id, marketDate: date }).session(session);
-  const timing = round || market;
-  const active = market.active && market.practice && runningDay(timing, date) && !round?.voided;
-  const knownEarly = (half) => result?.[half + 'Panna']
-    && (!result[half + 'At'] || !reachedCutoff(timing, date, half, result[half + 'At']));
-  const open = !!active && !knownEarly('open') && !reachedCutoff(timing, date, 'open', now);
-  const close = !!active && !knownEarly('close') && !reachedCutoff(timing, date, 'close', now);
-  return { round, date, open, close, both: open, enabled: !!market.practice, cost, games };
+  return { round, date, ...practiceWindow(market, date, round, result, now), cost, games };
 }
 
 export async function placeEntry(userId, body) {
@@ -134,9 +128,8 @@ export async function placeEntry(userId, body) {
       return existing;
     }
     const current = await offer(market, new Date(), session);
+    if (date === current.date && current.reason === 'full') throw httpError(409, 'This round has reached its entry limit.');
     if (date !== current.date || !current[half]) throw httpError(409, 'This session is closed. Refresh for the current round.');
-    // Bound the entire round so an audited void can reverse it in one transaction.
-    if (current.round?.count >= 200) throw httpError(409, 'This round has reached its entry limit.');
     const round = current.round || new Round({
       marketId, date, openTime: market.openTime, closeTime: market.closeTime, days: market.days,
     });

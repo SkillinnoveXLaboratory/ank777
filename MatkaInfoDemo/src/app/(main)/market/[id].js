@@ -3,7 +3,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Btn, Card, Header, Pill, Section, StateView, Txt } from '../../../components/ui';
-import { dayName, fmt12, fmtDay, fmtLong, isRedJodi, useApi } from '../../../lib/format';
+import { dayName, fmt12, fmtDay, fmtLong, isRedJodi, nextPracticeLabel, practiceEntryLabel, useApi } from '../../../lib/format';
 import { useSession } from '../../../lib/session';
 import { C, G, S, STATUS, shadow } from '../../../lib/theme';
 
@@ -15,6 +15,8 @@ export default function MarketDetail() {
   const r = m?.result;
   const resultDate = r?.date || m?.date || config?.serverDate;
   const separatePlayRound = m?.playDate && m.playDate !== resultDate;
+  const entryWindow = m?.entryWindow;
+  const canPlay = !entryWindow || entryWindow.open || entryWindow.close;
   return (
     <View style={{ flex: 1 }}>
       <Header title={m?.name || 'Market'} subtitle={m ? `${fmt12(m.openTime)} – ${fmt12(m.closeTime)}` : ''} />
@@ -45,7 +47,14 @@ export default function MarketDetail() {
             <Tool icon="stats-chart-outline" label="Statistics" onPress={() => router.push(`/stats?m=${m.id}`)} />
           </View>
 
-          {m.practice && <Btn title={separatePlayRound ? `Play ${fmtDay(m.playDate)} round` : 'Play with demo points'} icon="game-controller-outline" style={{ marginVertical: 12 }} onPress={() => router.push(`/play/${m.id}`)} />}
+          {m.practice && (
+            <Card style={{ marginVertical: 12, gap: 8 }}>
+              {entryWindow && <Txt w="bold">{practiceEntryLabel(entryWindow)}</Txt>}
+              {!!entryWindow?.nextRound && <Txt size={S.sm} color={C.sub}>{nextPracticeLabel(entryWindow.nextRound)}</Txt>}
+              {canPlay && <Btn title={separatePlayRound ? `Play ${fmtDay(m.playDate)} round` : 'Play with demo points'} icon="game-controller-outline"
+                onPress={() => router.push(`/play/${m.id}`)} />}
+            </Card>
+          )}
           <Section title="Previous Results" />
           {m.history.length ? (
             <Card style={{ padding: 0, overflow: 'hidden' }}>

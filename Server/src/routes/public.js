@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { Market, Result, SlotResult } from '../models.js';
-import { addDays, ankOf, chartWeeks, computeStats, dateKey, marketDisplayDate, minutesNow, publicMarket, toMin, visibleResult } from '../results.js';
+import { addDays, ankOf, chartWeeks, computeStats, dateKey, marketDisplayDate, minutesNow, playRoundDate, publicMarket, toMin, visibleResult } from '../results.js';
+import { Round } from '../practice.js';
+import { practiceWindow } from '../practice-rules.js';
 import { ah, getSettings, httpError } from '../services.js';
 
 const r = Router();
@@ -32,20 +34,36 @@ r.get('/markets', ah(async (_req, res) => {
   const now = new Date();
   const markets = await Market.find({ active: true }).sort({ sortOrder: 1, openTime: 1, name: 1 });
   const today = dateKey(now);
-  const results = await Result.find({ marketDate: { $in: [today, addDays(today, -1)] }, marketId: { $in: markets.map((m) => m._id) } });
+  const dates = [today, addDays(today, -1)];
+  const practiceIds = markets.filter((m) => m.practice).map((m) => m._id);
+  const [results, rounds] = await Promise.all([
+    Result.find({ marketDate: { $in: dates }, marketId: { $in: markets.map((m) => m._id) } }),
+    practiceIds.length ? Round.find({ date: { $in: dates }, marketId: { $in: practiceIds } }) : [],
+  ]);
   const byMarket = new Map(results.map((x) => [`${x.marketId}:${x.marketDate}`, x]));
-  res.json(markets.map((m) => publicMarket(m, byMarket.get(`${m._id}:${marketDisplayDate(m, now)}`), now)));
+  const byRound = new Map(rounds.map((x) => [`${x.marketId}:${x.date}`, x]));
+  res.json(markets.map((m) => {
+    const row = publicMarket(m, byMarket.get(`${m._id}:${marketDisplayDate(m, now)}`), now);
+    if (!row.playDate) return row;
+    const key = `${m._id}:${row.playDate}`;
+    return { ...row, entryWindow: practiceWindow(m, row.playDate, byRound.get(key), byMarket.get(key), now) };
+  }));
 }));
 
 r.get('/markets/:id', ah(async (req, res) => {
   const now = new Date();
   const m = await findMarket(req.params.id);
-  const today = marketDisplayDate(m, now);
-  const [todayResult, past] = await Promise.all([
-    Result.findOne({ marketId: m._id, marketDate: today }),
-    Result.find({ marketId: m._id, marketDate: { $lt: today } }).sort({ marketDate: -1 }).limit(15),
+  const displayDate = marketDisplayDate(m, now);
+  const playDate = m.practice ? playRoundDate(m, now) : null;
+  const dates = [displayDate, ...(playDate && playDate !== displayDate ? [playDate] : [])];
+  const [results, past, round] = await Promise.all([
+    Result.find({ marketId: m._id, marketDate: { $in: dates } }),
+    Result.find({ marketId: m._id, marketDate: { $lt: displayDate } }).sort({ marketDate: -1 }).limit(15),
+    playDate ? Round.findOne({ marketId: m._id, date: playDate }) : null,
   ]);
-  res.json({ ...publicMarket(m, todayResult, now), history: past.map((x) => visibleResult(x, now)).filter((x) => x?.complete).slice(0, 10) });
+  const row = publicMarket(m, results.find((x) => x.marketDate === displayDate), now);
+  if (playDate) row.entryWindow = practiceWindow(m, playDate, round, results.find((x) => x.marketDate === playDate), now);
+  res.json({ ...row, history: past.map((x) => visibleResult(x, now)).filter((x) => x?.complete).slice(0, 10) });
 }));
 
 r.get('/markets/:id/chart', ah(async (req, res) => {

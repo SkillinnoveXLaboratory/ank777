@@ -271,10 +271,13 @@ test('practice wallet, all game types, overnight settlement, and audited void', 
   assert.equal(lateOffer.date, date);
   assert.equal(lateOffer.closeDate, nextDay);
   assert.equal(lateOffer.close, true);
+  assert.equal(lateOffer.open, false);
+  assert.equal(lateOffer.nextRound, null);
   t.mock.timers.setTime(clock(nextDay, '01:00'));
   const nextOffer = (await play(`markets/${marketId}`)).body;
   assert.equal(nextOffer.date, nextDay);
   assert.equal(nextOffer.closeDate, addDays(nextDay, 1));
+  assert.equal(nextOffer.open, true);
   const waitingForClose = (await report()).body;
   assert.equal(waitingForClose.state, 'closed_waiting_result');
   assert.equal(waitingForClose.totals.pending, 8);
@@ -385,6 +388,15 @@ test('Motor entries charge per covered Panna, report the load, settle once and r
   const created = await admin('markets', 'POST', { name: 'Motor practice', openTime: '21:00', closeTime: '23:00', practice: true });
   assert.equal(created.status, 201);
   const marketId = created.body._id;
+  const publicDetail = async () => (await call(`/api/markets/${marketId}`)).body;
+  const offer = async () => (await play(`markets/${marketId}`)).body;
+  const upcoming = await publicDetail();
+  const publicList = (await call('/api/markets')).body;
+  assert.equal(upcoming.status, 'upcoming');
+  assert.equal(upcoming.entryWindow.open, true);
+  assert.equal(upcoming.entryWindow.both, true);
+  assert.deepEqual(publicList.find((row) => row.id === marketId).entryWindow, upcoming.entryWindow);
+  assert.equal((await offer()).open, true);
   const entry = (game, half, value, key) => ({ marketId, date, game, half, value, requestId: `motor-practice-entry-${key}` });
   const sp = entry('sp_motor', 'open', '4321', 1);
   const dp = entry('dp_motor', 'close', '50', 2);
@@ -405,9 +417,19 @@ test('Motor entries charge per covered Panna, report the load, settle once and r
 
   const publish = (half, panna) => admin('results', 'PUT', { marketId, date, half, panna });
   t.mock.timers.setTime(at('21:00'));
+  const closeOnly = (await publicDetail()).entryWindow;
+  assert.equal(closeOnly.open, false);
+  assert.equal(closeOnly.both, false);
+  assert.equal(closeOnly.close, true);
+  assert.equal((await play('entries', 'POST', entry('jodi', 'both', '60', 4))).status, 409);
   assert.equal((await publish('open', '123')).status, 200);
   assert.equal((await play('wallet')).body.balance, start - 60 + 1500);
   t.mock.timers.setTime(at('23:00'));
+  const nextDay = addDays(date, 1);
+  assert.equal((await offer()).close, false);
+  assert.deepEqual((await publicDetail()).entryWindow.nextRound, { date: nextDay, time: '00:00' });
+  const nextEntry = { ...entry('ank', 'open', '6', 5), date: nextDay };
+  assert.equal((await play('entries', 'POST', nextEntry)).status, 409);
   assert.equal((await publish('close', '550')).status, 200);
   assert.equal((await publish('close', '550')).status, 200);
   assert.equal((await play('wallet')).body.balance, start - 60 + 4500);
@@ -417,4 +439,8 @@ test('Motor entries charge per covered Panna, report the load, settle once and r
   assert.equal((await play('entries')).body.rows.find((row) => row.game === 'dp_motor').winningPick, '550');
   assert.equal((await admin('practice/void', 'POST', { marketId, date, reason: 'Fixture refund' })).status, 200);
   assert.equal((await play('wallet')).body.balance, start);
+  t.mock.timers.setTime(Date.parse(`${nextDay}T00:00:00+05:30`));
+  assert.equal((await offer()).date, nextDay);
+  assert.equal((await publicDetail()).entryWindow.open, true);
+  assert.equal((await play('entries', 'POST', nextEntry)).status, 201);
 });

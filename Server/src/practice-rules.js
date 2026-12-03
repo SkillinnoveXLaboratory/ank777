@@ -1,4 +1,4 @@
-import { addDays, dateKey, isValidPanna, minutesNow, overnight, toMin } from './results.js';
+import { addDays, dateKey, isValidPanna, minutesNow, overnight, runningDay, toMin } from './results.js';
 export { playRoundDate as currentRound, runningDay } from './results.js';
 
 export const games = {
@@ -14,6 +14,7 @@ export const games = {
   full: { label: 'Full Sangam', digits: 6, award: 100000, paired: true },
 };
 export const cost = 10;
+const roundEntryLimit = 200;
 
 const pannaOrder = [...'1234567890'];
 export const pannas = { single: [], double: [], triple: [] };
@@ -36,6 +37,36 @@ export function reachedCutoff(m, date, half, now) {
   const day = half === 'close' && overnight(m) ? addDays(date, 1) : date;
   const today = dateKey(now);
   return today > day || (today === day && minutesNow(now) >= toMin(m[half + 'Time']));
+}
+
+function nextEntryRound(market, date) {
+  for (let offset = 1; offset <= 7; offset += 1) {
+    const next = addDays(date, offset);
+    if (!runningDay(market, next)) continue;
+    const rollsOverAtClose = overnight(market) && runningDay(market, addDays(next, -1));
+    return { date: next, time: rollsOverAtClose ? market.closeTime : '00:00' };
+  }
+  return null;
+}
+
+export function practiceWindow(market, date, round, result, now) {
+  const timing = round || market;
+  const enabled = !!(market.active && market.practice);
+  let reason = null;
+  if (!enabled) reason = 'disabled';
+  else if (!runningDay(timing, date)) reason = 'holiday';
+  else if (round?.voided) reason = 'void';
+  else if (round?.count >= roundEntryLimit) reason = 'full';
+
+  const knownEarly = (half) => result?.[half + 'Panna']
+    && (!result[half + 'At'] || !reachedCutoff(timing, date, half, result[half + 'At']));
+  const open = !reason && !knownEarly('open') && !reachedCutoff(timing, date, 'open', now);
+  const close = !reason && !knownEarly('close') && !reachedCutoff(timing, date, 'close', now);
+  return {
+    open, close, both: open, enabled,
+    reason: open || close ? null : reason || 'cutoff',
+    nextRound: enabled && !open && !close ? nextEntryRound(market, date) : null,
+  };
 }
 
 export function validPick(game, half, value) {

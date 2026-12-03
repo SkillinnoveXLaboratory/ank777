@@ -16,6 +16,9 @@ Public statistics describe published results only.
    next day. Each round uses the market's start date and configured service timezone.
    Open, Jodi and Sangam entries stop at Open. Close entries stop at Close. Running days apply
    to the market date. The first entry locks the round's schedule.
+   Play availability is shown separately from result timing. Before the Open cutoff, both
+   sessions accept entries. After the Close cutoff, the next scheduled round starts at
+   local midnight or at the prior round's overnight Close cutoff when that runs later.
 3. On a market's detail screen select Single Ank (one digit), Jodi (two digits), or
    Single/Double/Triple Panna (three ordered digits with respectively three, two, or
    one distinct digit). Ank and Panna have Open and Close sessions. Every entry costs

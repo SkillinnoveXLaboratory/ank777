@@ -9,7 +9,7 @@ import Marquee from '../../components/Marquee';
 import { useDrawer } from '../../components/Drawer';
 import { openCall, openWhatsApp } from '../../components/SupportContent';
 import { useSession } from '../../lib/session';
-import { fmt12, useApi } from '../../lib/format';
+import { fmt12, practiceEntryLabel, useApi } from '../../lib/format';
 import { C, G, S, STATUS, shadow } from '../../lib/theme';
 
 export default function Home() {
@@ -119,7 +119,10 @@ function Banners({ banners }) {
 }
 
 function MarketCard({ m }) {
-  const st = STATUS[m.status] || STATUS.closed;
+  const canPlay = !!(m.entryWindow?.open || m.entryWindow?.close);
+  const st = m.entryWindow
+    ? STATUS[canPlay ? 'running' : m.entryWindow.reason === 'holiday' ? 'holiday' : 'closed']
+    : STATUS[m.status] || STATUS.closed;
   const declared = m.result?.complete;
   return (
     <Pressable onPress={() => router.push(`/market/${m.id}`)} style={({ pressed }) => [styles.card, pressed && { transform: [{ scale: 0.99 }] }]}>
@@ -132,9 +135,16 @@ function MarketCard({ m }) {
           <View style={styles.divider} />
           <View><Txt size={S.xs} color={C.muted}>Close Time</Txt><Txt w="semibold" size={S.sm}>{fmt12(m.closeTime)}</Txt></View>
         </View>
+        {canPlay && (
+          <Pressable onPress={(event) => { event.stopPropagation(); router.push(`/play/${m.id}`); }}
+            accessibilityRole="button" accessibilityLabel={`Play ${m.name}`} style={styles.practiceButton}>
+            <Ionicons name="game-controller-outline" size={16} color={C.brown} />
+            <Txt w="bold" size={S.xs} color={C.brown}>Play</Txt>
+          </Pressable>
+        )}
       </View>
       <View style={styles.side}>
-        <Pill label={m.statusLabel} fg={st.fg} bg={st.bg} style={{ alignSelf: 'center' }} />
+        <Pill label={m.entryWindow ? practiceEntryLabel(m.entryWindow) : m.statusLabel} fg={st.fg} bg={st.bg} style={{ alignSelf: 'center' }} />
         <Pressable onPress={() => router.push(`/charts?m=${m.id}`)} hitSlop={6} accessibilityLabel={`${m.name} chart`}>
           <LinearGradient colors={G.brand} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.play}>
             <Ionicons name="play" size={22} color="#fff" style={{ marginLeft: 3 }} />
@@ -162,6 +172,8 @@ const styles = StyleSheet.create({
   card: { flexDirection: 'row', backgroundColor: '#fff', marginHorizontal: 14, marginBottom: 12, borderRadius: 18, paddingVertical: 14, paddingRight: 12, paddingLeft: 12, overflow: 'hidden', ...shadow(1) },
   accent: { position: 'absolute', left: 0, top: 16, bottom: 16, width: 4, borderTopRightRadius: 4, borderBottomRightRadius: 4 },
   times: { flexDirection: 'row', alignItems: 'center', gap: 16, marginTop: 2 },
+  practiceButton: { alignSelf: 'flex-start', flexDirection: 'row', gap: 6, alignItems: 'center',
+    marginTop: 8, paddingHorizontal: 12, minHeight: 44, borderRadius: 12, backgroundColor: C.amberSoft },
   divider: { width: 1, height: 28, backgroundColor: C.line },
   side: { width: 84, alignItems: 'center', justifyContent: 'space-between', gap: 6 },
   play: { width: 50, height: 50, borderRadius: 25, alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: C.amberSoft },

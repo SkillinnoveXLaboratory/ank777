@@ -10,6 +10,21 @@ export const fmt12 = (t) => { if (!t) return ''; const [h, m] = t.split(':').map
 export const fmtDay = (key) => { const p = parse(key); return `${String(p.d).padStart(2, '0')} ${MONTHS[p.m - 1]}`; };
 export const fmtLong = (key) => { const p = parse(key); return `${String(p.d).padStart(2, '0')} ${MONTHS[p.m - 1]} ${p.y}`; };
 export const dayName = (key) => DAYS[parse(key).wd];
+export function practiceEntryLabel(entryWindow) {
+  if (entryWindow.open && entryWindow.close) return 'Entries open';
+  if (entryWindow.open) return 'Open only';
+  if (entryWindow.close) return 'Close only';
+  if (entryWindow.reason === 'holiday') return 'Holiday';
+  if (entryWindow.reason === 'full') return 'Round full';
+  if (entryWindow.reason === 'void') return 'Round voided';
+  if (entryWindow.reason === 'disabled') return 'Practice disabled';
+  return 'Entries closed';
+}
+
+export function nextPracticeLabel(nextRound) {
+  return nextRound ? `Next round opens ${fmtDay(nextRound.date)} at ${fmt12(nextRound.time)}` : '';
+}
+
 export const isRedJodi = (j) => !!j && (j[0] === j[1] || Math.abs(+j[0] - +j[1]) === 5);
 export const initials = (name = '') => name.split(/\s+/).filter(Boolean).map((s) => s[0]).join('').slice(0, 2).toUpperCase() || 'U';
 export function timeAgo(iso) {
