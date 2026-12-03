@@ -12,8 +12,10 @@ this activity. Checkout quotes one point per rupee and disables self-service fre
 credits while active. The app sends the activity result and any reference it receives.
 In Admin > Bank > UPI top-ups, match the actual incoming deposit, enter the received
 amount and bank statement reference, and approve. The server records the reviewer
-and credits the wallet in one transaction. Pending orders remain reviewable after
-checkout is switched off.
+and credits the wallet in one transaction. A reported success appears as pending
+points while the order is being reviewed. If the bank deposit is missing, mark it
+as No deposit found. Reopen the order if a matching deposit arrives later.
+Pending orders remain reviewable after checkout is switched off.
 
 ## Simulated points and admin workflow
 

@@ -5,7 +5,7 @@ import { addDays, ankOf, dateKey, isValidJodi, isValidPanna, marketDisplayDate, 
 import { ah, cleanUser, getSettings, httpError, logActivity, notify, notifyDueResults, requireAdmin } from '../services.js';
 import { checkPublication, Round, settleRound, validDate, withMarket } from '../practice.js';
 import { currentRound, reachedCutoff } from '../practice-rules.js';
-import { approveUpiTopUp, UpiTopUp, upiTopUpConfig, upiTopUpView } from '../upi-top-ups.js';
+import { approveUpiTopUp, pendingUpiFilter, reviewUpiDeposit, UpiTopUp, upiTopUpConfig, upiTopUpView } from '../upi-top-ups.js';
 
 const r = Router();
 r.use(requireAdmin);
@@ -366,9 +366,10 @@ r.put('/bank/account', ah(async (req, res) => {
 }));
 
 r.get('/bank/top-ups', ah(async (req, res) => {
-  const approved = req.query.status === 'approved';
+  const status = req.query.status;
   const limit = 30;
-  const filter = { approvedAt: { $exists: approved } };
+  const filter = status === 'approved' ? { approvedAt: { $exists: true } } : { ...pendingUpiFilter };
+  if (status === 'no_deposit') filter.noDepositAt = { $exists: true };
   if (req.query.before) filter._id = { $lt: oid(req.query.before, 'Page') };
   const [checkout, orders] = await Promise.all([
     upiTopUpConfig(),
@@ -378,7 +379,8 @@ r.get('/bank/top-ups', ah(async (req, res) => {
   res.json({
     ...checkout,
     orders: orders.slice(0, limit).map((order) => ({
-      ...upiTopUpView(order), user: order.userId,
+      ...upiTopUpView(order),
+      user: order.userId ?? (order.payerPhone ? { name: order.payerName, phone: order.payerPhone } : null),
       reportedReference: order.reportedReference, bankReference: order.bankReference,
       approvedBy: order.approvedBy, upiId: order.upiId,
     })),
@@ -388,6 +390,13 @@ r.get('/bank/top-ups', ah(async (req, res) => {
 
 r.post('/bank/top-ups/:id/approve', ah(async (req, res) => {
   res.json(await approveUpiTopUp(req.params.id, req.body, who(req)));
+}));
+
+r.put('/bank/top-ups/:id/review', ah(async (req, res) => {
+  const state = req.body?.state;
+  const { order, changed } = await reviewUpiDeposit(req.params.id, state, who(req));
+  if (changed) await logActivity(who(req), state === 'no_deposit' ? 'Marked UPI deposit missing' : 'Reopened UPI top-up', order.id);
+  res.json(order);
 }));
 
 // ---- users -------------------------------------------------------------------

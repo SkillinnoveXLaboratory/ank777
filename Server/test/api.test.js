@@ -488,6 +488,7 @@ test('Motor entries charge per covered Panna, report the load, settle once and r
 test('UPI returns are reported automatically and verified deposits credit the correct wallet once', async (t) => {
   const { config } = await import('../src/config.js');
   const { User } = await import('../src/models.js');
+  const { UpiTopUp } = await import('../src/upi-top-ups.js');
   const { adminToken, userToken } = await import('../src/services.js');
   const user = await User.findOne({ phone: '9123456780' });
   const other = await User.findOne({ _id: { $ne: user._id }, active: true });
@@ -510,6 +511,10 @@ test('UPI returns are reported automatically and verified deposits credit the co
   const created = await create();
   assert.equal(created.status, 201);
   const { id, upiUrl } = created.body;
+  const orderRecord = await UpiTopUp.findById(id).lean();
+  assert.equal(orderRecord.payerName, user.name);
+  assert.equal(orderRecord.payerPhone, user.phone);
+  assert.equal(created.body.payerPhone, undefined);
   assert.equal(new URL(upiUrl).searchParams.get('am'), '300.00');
   assert.equal(new URL(upiUrl).searchParams.get('tr'), id);
   assert.equal(new URL(upiUrl).searchParams.get('pa'), 'second@bank');
@@ -522,6 +527,8 @@ test('UPI returns are reported automatically and verified deposits credit the co
   assert.equal((await report()).body.reportedStatus, 'SUCCESS');
   assert.equal((await report()).body.id, id);
   assert.equal((await wallet()).body.balance, originalBalance);
+  const upiWallet = async () => (await call(path, { token })).body;
+  assert.equal((await upiWallet()).pendingPoints, 300);
   assert.equal((await call(adminPath, { token })).status, 401);
   const queue = (await call(adminPath, { token: admin })).body.orders;
   const pending = queue.find((row) => row.id === id);
@@ -534,6 +541,22 @@ test('UPI returns are reported automatically and verified deposits credit the co
   const approve = (orderId, value = proof, access = admin) => call(`${adminPath}/${orderId}/approve`, {
     method: 'POST', token: access, body: value,
   });
+  const review = (state, access = admin) => call(`${adminPath}/${id}/review`, {
+    method: 'PUT', token: access, body: { state },
+  });
+  assert.equal((await review('no_deposit', token)).status, 401);
+  assert.equal((await review('approved')).status, 400);
+  const closed = await review('no_deposit');
+  assert.equal(closed.status, 200);
+  assert.ok(closed.body.noDepositAt);
+  assert.equal((await review('no_deposit')).body.noDepositAt, closed.body.noDepositAt);
+  assert.equal((await upiWallet()).pendingPoints, 0);
+  assert.equal((await wallet()).body.balance, originalBalance);
+  assert.equal((await call(adminPath, { token: admin })).body.orders.some((row) => row.id === id), false);
+  assert.equal((await call(`${adminPath}?status=no_deposit`, { token: admin })).body.orders.find((row) => row.id === id).reportedStatus, 'SUCCESS');
+  assert.equal((await approve(id)).status, 409);
+  assert.equal((await review('pending')).body.noDepositAt, null);
+  assert.equal((await upiWallet()).pendingPoints, 300);
   assert.equal((await approve(id, proof, token)).status, 401);
   assert.equal((await approve(id, { receivedPaise: 30000 })).status, 400);
   assert.equal((await approve(id, { ...proof, receivedPaise: 300 })).status, 409);
@@ -541,6 +564,8 @@ test('UPI returns are reported automatically and verified deposits credit the co
     assert.equal(result.status, 200);
     assert.ok(result.body.approvedAt);
   }
+  assert.equal((await review('no_deposit')).status, 409);
+  assert.equal((await upiWallet()).pendingPoints, 0);
   const second = await create({ ...body, requestId: 'create-upi-fixture-456' });
   assert.equal(second.status, 201);
   assert.equal((await approve(second.body.id, { ...proof, bankReference: 'bank9000123' })).status, 409);
@@ -548,4 +573,11 @@ test('UPI returns are reported automatically and verified deposits credit the co
   assert.equal(verified.balance, originalBalance + 300);
   assert.equal(verified.rows.filter((row) => row.kind === 'upi_credit' && String(row.paymentOrderId) === id).length, 1);
   assert.equal((await call(`${adminPath}?status=approved`, { token: admin })).body.orders.find((row) => row.id === id).bankReference, proof.bankReference);
+
+  const archivedOrder = await UpiTopUp.create({
+    userId: new mongoose.Types.ObjectId(), requestId: 'checkout-contact-fixture', points: 5, expectedPaise: 500,
+    payerName: 'Checkout Contact', payerPhone: '9000000016',
+  });
+  const archivedRow = (await call(adminPath, { token: admin })).body.orders.find((row) => row.id === archivedOrder.id);
+  assert.deepEqual(archivedRow.user, { name: 'Checkout Contact', phone: '9000000016' });
 });

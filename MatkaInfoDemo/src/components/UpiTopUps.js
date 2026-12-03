@@ -101,6 +101,12 @@ export default function UpiTopUps({ userId, data, onChanged }) {
   return (
     <Card style={{ gap: 10 }}>
       <Txt w="bold">UPI top-up</Txt>
+      {data.pendingPoints > 0 && (
+        <View style={{ padding: 10, borderRadius: 12, backgroundColor: C.amberSoft }}>
+          <Txt w="semibold" size={S.sm}>{data.pendingPoints.toLocaleString()} points pending</Txt>
+          <Txt size={S.xs} color={C.sub}>Available to use after the deposit is approved.</Txt>
+        </View>
+      )}
       {pending ? <Txt size={S.sm}>Send the recorded payment-app response to Admin.</Txt> : (
         <>
           {available && <PointAmountFields amount={amount} onChange={setAmount} disabled={!ready || busy} maxPoints={data.maxPoints} />}
@@ -117,7 +123,8 @@ export default function UpiTopUps({ userId, data, onChanged }) {
         <View key={order.id} style={{ borderTopWidth: 1, borderColor: C.line, paddingTop: 9 }}>
           <Txt w="semibold" size={S.sm}>₹{rupees(order.expectedPaise)} · {order.points.toLocaleString()} points</Txt>
           <Txt size={S.sm} color={C.sub}>
-            {order.approvedAt ? 'Approved and credited' : order.reportedStatus ? upiStatusMessage(order.reportedStatus) : 'Awaiting payment-app response'}
+            {order.approvedAt ? 'Approved and credited' : order.noDepositAt ? 'No deposit found'
+              : order.reportedStatus ? upiStatusMessage(order.reportedStatus) : 'Awaiting payment-app response'}
           </Txt>
           <Txt size={S.xs} color={C.sub}>Order {order.id}</Txt>
         </View>

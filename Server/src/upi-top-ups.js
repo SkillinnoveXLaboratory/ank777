@@ -7,6 +7,8 @@ import { httpError } from './services.js';
 const { Schema, model } = mongoose;
 const topUpSchema = new Schema({
   userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+  payerName: String,
+  payerPhone: String,
   requestId: { type: String, required: true },
   expectedPaise: { type: Number, required: true },
   points: { type: Number, required: true },
@@ -17,6 +19,8 @@ const topUpSchema = new Schema({
   returnedAt: Date,
   approvedAt: Date,
   approvedBy: String,
+  noDepositAt: Date,
+  noDepositBy: String,
   bankReference: String,
 }, { timestamps: true });
 topUpSchema.index({ userId: 1, requestId: 1 }, { unique: true });
@@ -25,6 +29,7 @@ topUpSchema.index({ bankReference: 1 }, { unique: true, partialFilterExpression:
 
 export const UpiTopUp = model('UpiTopUp', topUpSchema);
 export const maxUpiTopUpPoints = 1_000_000_000;
+export const pendingUpiFilter = { approvedAt: { $exists: false }, noDepositAt: { $exists: false } };
 const returnStatuses = new Set(['SUCCESS', 'FAILURE', 'SUBMITTED', 'RESULT_CANCELED']);
 const transactionReference = /^[a-z0-9][a-z0-9_.-]{0,79}$/i;
 
@@ -32,7 +37,7 @@ export function upiTopUpView(order) {
   return {
     id: String(order._id), points: order.points, expectedPaise: order.expectedPaise,
     reportedStatus: order.reportedStatus ?? null, createdAt: order.createdAt,
-    returnedAt: order.returnedAt ?? null, approvedAt: order.approvedAt ?? null,
+    returnedAt: order.returnedAt ?? null, approvedAt: order.approvedAt ?? null, noDepositAt: order.noDepositAt ?? null,
   };
 }
 
@@ -42,7 +47,7 @@ export async function upiTopUpConfig() {
   return { enabled: true, available: !!(settings?.merchantUpi?.upiId && settings.merchantUpi.merchantName) };
 }
 
-export async function createUpiTopUp(userId, { points, requestId } = {}) {
+export async function createUpiTopUp(user, { points, requestId } = {}) {
   if (!config.upiManualTopUps) throw httpError(403, 'UPI checkout is disabled.');
   if (!Number.isSafeInteger(points) || points < 1 || points > maxUpiTopUpPoints || !validRequest(requestId)) {
     throw httpError(400, 'Enter a valid whole-point amount.');
@@ -50,13 +55,17 @@ export async function createUpiTopUp(userId, { points, requestId } = {}) {
   const settings = await Settings.findOne({ key: 'app' }).select('+merchantUpi').lean();
   const { upiId, merchantName } = settings?.merchantUpi ?? {};
   if (!upiId || !merchantName) throw httpError(409, 'UPI checkout is unavailable.');
+  const userId = user._id;
   const order = await UpiTopUp.findOneAndUpdate(
     { userId, requestId },
-    { $setOnInsert: { userId, requestId, points, expectedPaise: points * 100, upiId, merchantName } },
+    { $setOnInsert: {
+      userId, requestId, points, expectedPaise: points * 100, upiId, merchantName,
+      payerName: user.name, payerPhone: user.phone,
+    } },
     { upsert: true, new: true, timestamps: { updatedAt: false } },
   );
   if (order.points !== points) throw httpError(409, 'This checkout request has already been used for another amount.');
-  if (order.returnedAt || order.approvedAt) throw httpError(409, 'This checkout attempt has already been recorded.');
+  if (order.returnedAt || order.approvedAt || order.noDepositAt) throw httpError(409, 'This checkout attempt has already been recorded.');
   const query = new URLSearchParams({
     pa: order.upiId, pn: order.merchantName, tr: String(order._id),
     am: (order.expectedPaise / 100).toFixed(2), cu: 'INR', tn: 'Ank777 points',
@@ -81,6 +90,23 @@ export async function recordUpiReturn(userId, id, body) {
   return upiTopUpView(order);
 }
 
+export async function reviewUpiDeposit(id, state, adminEmail) {
+  if (!validId(id)) throw httpError(404, 'Top-up not found.');
+  if (!['no_deposit', 'pending'].includes(state)) throw httpError(400, 'Select a valid review status.');
+  const markMissing = state === 'no_deposit';
+  const updated = await UpiTopUp.findOneAndUpdate(
+    { _id: id, approvedAt: { $exists: false }, noDepositAt: { $exists: !markMissing } },
+    markMissing
+      ? { $set: { noDepositAt: new Date(), noDepositBy: adminEmail } }
+      : { $unset: { noDepositAt: '', noDepositBy: '' } },
+    { new: true },
+  );
+  const order = updated || await UpiTopUp.findById(id);
+  if (!order) throw httpError(404, 'Top-up not found.');
+  if (order.approvedAt) throw httpError(409, 'This deposit has already been verified and credited.');
+  return { order: upiTopUpView(order), changed: !!updated };
+}
+
 export async function approveUpiTopUp(id, body, adminEmail) {
   if (!validId(id)) throw httpError(404, 'Top-up not found.');
   const bankReference = typeof body?.bankReference === 'string' ? body.bankReference.trim().toUpperCase() : '';
@@ -93,6 +119,7 @@ export async function approveUpiTopUp(id, body, adminEmail) {
     return await mongoose.connection.transaction(async (session) => {
       const order = await UpiTopUp.findById(id).session(session);
       if (!order) throw httpError(404, 'Top-up not found.');
+      if (order.noDepositAt) throw httpError(409, 'Reopen this top-up before approving a deposit.');
       if (order.expectedPaise !== body.receivedPaise) throw httpError(409, 'The received amount must match the order amount.');
       if (order.approvedAt) {
         if (order.bankReference !== bankReference) throw httpError(409, 'This order was already approved under another bank reference.');

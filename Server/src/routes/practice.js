@@ -5,7 +5,7 @@ import { games, pannas, reachedCutoff } from '../practice-rules.js';
 import { deleteNumber, pageNumbers, saveNumber } from '../practice-numbers.js';
 import { addPracticePoints, adjustPoints, Entry, offer, placeEntry, Round, validDate, validId, voidRound, walletPage } from '../practice.js';
 import { ah, httpError, logActivity, requireAdmin, requireUser } from '../services.js';
-import { createUpiTopUp, maxUpiTopUpPoints, recordUpiReturn, UpiTopUp, upiTopUpConfig, upiTopUpView } from '../upi-top-ups.js';
+import { createUpiTopUp, maxUpiTopUpPoints, pendingUpiFilter, recordUpiReturn, UpiTopUp, upiTopUpConfig, upiTopUpView } from '../upi-top-ups.js';
 
 export const playRoutes = Router();
 playRoutes.use(requireUser);
@@ -20,15 +20,30 @@ playRoutes.post('/wallet/top-up', ah(async (req, res) => {
   res.json({ points: row.delta });
 }));
 playRoutes.get('/wallet/upi', ah(async (req, res) => {
-  const [state, orders] = await Promise.all([
-    upiTopUpConfig(), UpiTopUp.find({ userId: req.user._id }).sort({ _id: -1 }).limit(20).lean(),
+  const userId = req.user._id;
+  const [state, [report]] = await Promise.all([
+    upiTopUpConfig(),
+    UpiTopUp.aggregate([
+      { $match: { userId } },
+      { $sort: { _id: -1 } },
+      { $facet: {
+        orders: [{ $limit: 20 }],
+        pending: [
+          { $match: { reportedStatus: 'SUCCESS', ...pendingUpiFilter } },
+          { $group: { _id: null, points: { $sum: '$points' } } },
+        ],
+      } },
+    ]),
   ]);
   res.set('Cache-Control', 'no-store');
-  res.json({ ...state, maxPoints: maxUpiTopUpPoints, orders: orders.map(upiTopUpView) });
+  res.json({
+    ...state, maxPoints: maxUpiTopUpPoints,
+    pendingPoints: report.pending[0]?.points ?? 0, orders: report.orders.map(upiTopUpView),
+  });
 }));
 playRoutes.post('/wallet/upi', ah(async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  res.status(201).json(await createUpiTopUp(req.user._id, req.body));
+  res.status(201).json(await createUpiTopUp(req.user, req.body));
 }));
 playRoutes.put('/wallet/upi/:id/return', ah(async (req, res) => {
   res.json(await recordUpiReturn(req.user._id, req.params.id, req.body));
