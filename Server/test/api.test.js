@@ -98,13 +98,20 @@ test('only admins can save and update the private merchant UPI configuration', a
   const form = { merchantName: '  Demo Merchant  ', upiId: '  fixture@bank  ' };
   assert.equal((await call(path, { token: state.token })).status, 401);
   assert.equal((await call(path, { method: 'PUT', token: state.token, body: form })).status, 401);
-  assert.deepEqual((await call(path, { token: state.admin })).body, { merchantName: '', upiId: '' });
+  assert.deepEqual((await call(path, { token: state.admin })).body, { merchantName: '', upiId: '', merchantCode: '' });
   assert.equal((await call(path, { method: 'PUT', token: state.admin, body: { ...form, upiId: 'upi://pay' } })).status, 400);
   const saved = await call(path, { method: 'PUT', token: state.admin, body: form });
-  assert.deepEqual(saved, { status: 200, body: { merchantName: 'Demo Merchant', upiId: 'fixture@bank' } });
+  assert.deepEqual(saved, { status: 200, body: { merchantName: 'Demo Merchant', upiId: 'fixture@bank', merchantCode: '' } });
   assert.deepEqual((await call(path, { token: state.admin })).body, saved.body);
-  const updated = await call(path, { method: 'PUT', token: state.admin, body: { ...saved.body, upiId: 'second@bank' } });
-  assert.equal((await call(path, { token: state.admin })).body.upiId, updated.body.upiId);
+  const save = (body) => call(path, { method: 'PUT', token: state.admin, body });
+  assert.equal((await save({ ...form, merchantCode: 'incorrect' })).status, 400);
+  assert.equal((await save({ ...form, merchantCode: 1234 })).status, 400);
+  assert.equal((await save({ ...form, merchantCode: ' 0123 ' })).body.merchantCode, '0123');
+  assert.equal((await save(form)).body.merchantCode, '0123');
+  const replacement = { ...form, upiId: 'second@bank' };
+  assert.equal((await save(replacement)).body.merchantCode, '');
+  const updated = await save({ ...replacement, merchantCode: '0123' });
+  assert.deepEqual((await call(path, { token: state.admin })).body, updated.body);
   assert.equal((await call('/api/config')).body.merchantUpi, undefined);
   assert.equal((await call('/api/admin/settings', { token: state.admin })).body.merchantUpi, undefined);
 });
@@ -518,7 +525,14 @@ test('UPI returns are reported automatically and verified deposits credit the co
   assert.equal(new URL(upiUrl).searchParams.get('am'), '300.00');
   assert.equal(new URL(upiUrl).searchParams.get('tr'), id);
   assert.equal(new URL(upiUrl).searchParams.get('pa'), 'second@bank');
-  assert.equal((await create()).body.id, id);
+  assert.equal(new URL(upiUrl).searchParams.get('mc'), '0123');
+  const changedCode = await call('/api/admin/bank', {
+    method: 'PUT', token: admin, body: { merchantName: 'Demo Merchant', upiId: 'second@bank', merchantCode: '0789' },
+  });
+  assert.equal(changedCode.status, 200);
+  const retried = await create();
+  assert.equal(retried.body.id, id);
+  assert.equal(new URL(retried.body.upiUrl).searchParams.get('mc'), '0123');
   assert.equal((await create({ ...body, points: 500 })).status, 409);
   const report = (access = token) => call(`${path}/${id}/return`, {
     method: 'PUT', token: access, body: { status: 'SUCCESS', reference: 'TXN1234567', points: 50000 },
@@ -568,6 +582,7 @@ test('UPI returns are reported automatically and verified deposits credit the co
   assert.equal((await upiWallet()).pendingPoints, 0);
   const second = await create({ ...body, requestId: 'create-upi-fixture-456' });
   assert.equal(second.status, 201);
+  assert.equal(new URL(second.body.upiUrl).searchParams.get('mc'), '0789');
   assert.equal((await approve(second.body.id, { ...proof, bankReference: 'bank9000123' })).status, 409);
   const verified = (await wallet()).body;
   assert.equal(verified.balance, originalBalance + 300);

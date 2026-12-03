@@ -298,24 +298,37 @@ r.put('/settings', ah(async (req, res) => {
 r.get('/bank', ah(async (_req, res) => {
   const settings = await Settings.findOne({ key: 'app' }).select('+merchantUpi').lean();
   res.set('Cache-Control', 'no-store');
-  res.json(settings?.merchantUpi ?? { merchantName: '', upiId: '' });
+  res.json({ merchantName: '', upiId: '', merchantCode: '', ...settings?.merchantUpi });
 }));
 
 r.put('/bank', ah(async (req, res) => {
   const merchantName = typeof req.body?.merchantName === 'string' ? req.body.merchantName.trim() : '';
   const upiId = typeof req.body?.upiId === 'string' ? req.body.upiId.trim() : '';
+  const suppliedCode = req.body?.merchantCode;
+  const merchantCode = typeof suppliedCode === 'string' ? suppliedCode.trim() : '';
   if (!merchantName || merchantName.length > 80 || /[\x00-\x1f\x7f]/u.test(merchantName)) {
     throw httpError(400, 'Enter a merchant display name of up to 80 characters.');
   }
   if (upiId.length > 160 || !/^[a-z0-9][a-z0-9._+-]*@[a-z0-9][a-z0-9.-]*$/i.test(upiId)) {
     throw httpError(400, 'Enter a merchant UPI ID in the format name@provider.');
   }
+  if ((suppliedCode !== undefined && typeof suppliedCode !== 'string') || (merchantCode && !/^\d{4}$/.test(merchantCode))) {
+    throw httpError(400, 'Enter the four-digit merchant category code supplied by your provider.');
+  }
   const settings = await getSettings();
-  const merchantUpi = { merchantName, upiId };
-  await Settings.updateOne({ _id: settings._id }, { $set: { merchantUpi } });
+  const storedCode = suppliedCode !== undefined ? merchantCode : {
+    $cond: [
+      { $eq: ['$merchantUpi.upiId', { $literal: upiId }] },
+      { $ifNull: ['$merchantUpi.merchantCode', ''] },
+      '',
+    ],
+  };
+  const saved = await Settings.findByIdAndUpdate(settings._id, [{
+    $set: { merchantUpi: { merchantName: { $literal: merchantName }, upiId: { $literal: upiId }, merchantCode: storedCode } },
+  }], { new: true }).select('+merchantUpi').lean();
   await logActivity(who(req), 'Updated merchant UPI details');
   res.set('Cache-Control', 'no-store');
-  res.json(merchantUpi);
+  res.json(saved.merchantUpi);
 }));
 
 function bankAccountFields(account) {

@@ -91,7 +91,7 @@ otpSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 const faqSchema = new Schema({ q: String, a: String }, { _id: false });
 const bannerSchema = new Schema({ title: String, imageUrl: String, link: String, active: { type: Boolean, default: true } }, { _id: false });
 const slotGameSchema = new Schema({ enabled: { type: Boolean, default: true }, name: String, times: [String] }, { _id: false });
-const merchantUpiSchema = new Schema({ merchantName: String, upiId: String }, { _id: false });
+const merchantUpiSchema = new Schema({ merchantName: String, upiId: String, merchantCode: String }, { _id: false });
 const bankAccountSchema = new Schema({
   accountHolder: String, bankName: String, accountNumber: String, ifsc: String,
 }, { _id: false });
