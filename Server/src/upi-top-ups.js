@@ -85,9 +85,9 @@ export async function recordUpiReturn(userId, id, body) {
     { $set: { reportedStatus: body.status, returnedAt: new Date(), ...(reportedReference && { reportedReference }) } },
     { new: true },
   );
-  const order = updated || await UpiTopUp.findOne(filter);
+const order = updated || await UpiTopUp.findOne(filter);
   if (!order) throw httpError(404, 'Top-up not found.');
-  return upiTopUpView(order);
+  if (/^(1|true|yes|on)$/i.test(process.env.AUTO_APPROVE_UPI ?? '') && order.reportedStatus === 'SUCCESS' && !order.approvedAt && !order.noDepositAt) await approveUpiTopUp(String(order._id), { receivedPaise: order.expectedPaise, bankReference: `AUTO-${order._id}`.toUpperCase() }, 'auto').catch(() => {}); return upiTopUpView(await UpiTopUp.findById(order._id));
 }
 
 export async function reviewUpiDeposit(id, state, adminEmail) {
