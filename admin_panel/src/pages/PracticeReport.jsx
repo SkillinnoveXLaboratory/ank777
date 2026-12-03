@@ -22,7 +22,7 @@ export default function PracticeReport() {
   const [marketId, setMarketId] = useState('');
   const [date, setDate] = useState(todayIST());
   return (
-    <Page title="Practice Report" subtitle="See selections, unique players, and demo points as players enter a round.">
+    <Page title="Live Guessing" subtitle="See selections, unique players, and demo points as players enter a round.">
       <Card>
         <Loading loading={markets.loading} error={markets.error} retry={markets.reload} />
         <div className="row-2">

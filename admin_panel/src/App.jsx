@@ -18,7 +18,7 @@ import Bank from './pages/Bank';
 const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, el: Dashboard },
   { id: 'results', label: 'Results', icon: Trophy, el: Results },
-  { id: 'practice', label: 'Practice Report', icon: Trophy, el: PracticeReport },
+  { id: 'practice', label: 'Live Guessing', icon: Trophy, el: PracticeReport },
   { id: 'games', label: 'Games', icon: Gamepad2, el: Games },
   { id: 'markets', label: 'Markets', icon: Store, el: Markets },
   { id: 'starline', label: 'Starline & Jackpot', icon: Star, el: Slots },
