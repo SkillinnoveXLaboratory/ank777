@@ -45,7 +45,7 @@ function ReviewPage({ status, before, onPage }) {
             <button className="btn ghost sm" disabled={loading || busy} onClick={reload}>Refresh</button>
           </div>
           {data.orders.length === 0 ? <Empty>No top-ups with this review status.</Empty> : (
-            <div style={{ overflowX: 'auto' }}>
+            <div className="report-scroll">
               <table className="table">
                 <thead><tr><th>User and order</th><th>Amount due</th><th>Android activity</th><th>Review</th></tr></thead>
                 <tbody>{data.orders.map((order) => (

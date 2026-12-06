@@ -49,7 +49,7 @@ export default function App() {
         <div className="side-brand"><span className="logo-dot">A</span><div><b>Admin Console</b><small>Results & information</small></div></div>
         <nav>
           {NAV.map(({ id, label, icon: Icon }) => (
-            <a key={id} href={`#/${id}`} className={route === id ? 'on' : ''}><Icon size={18} /><span>{label}</span></a>
+            <a key={id} href={`#/${id}`} className={route === id ? 'on' : ''} aria-current={route === id ? 'page' : undefined}><Icon size={18} /><span>{label}</span></a>
           ))}
         </nav>
         <button className="side-out" onClick={() => { session.set(''); setAuthed(false); }}><LogOut size={18} /> Sign out</button>

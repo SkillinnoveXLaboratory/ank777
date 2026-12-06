@@ -12,7 +12,7 @@ export default function Games() {
       <Loading loading={games.loading} error={games.error} retry={games.reload} />
       {games.data && (
         <>
-          <Card>
+          <Card className="game-chooser">
             <Field label="Game">
               <select value={game} onChange={(event) => setGame(event.target.value)}>
                 {Object.entries(games.data).map(([id, rule]) => <option value={id} key={id}>{rule.label}</option>)}
