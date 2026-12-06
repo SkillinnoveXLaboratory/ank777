@@ -257,7 +257,7 @@ r.delete('/slots/:id', ah(async (req, res) => {
 }));
 
 // ---- notifications -----------------------------------------------------------
-r.get('/notifications', ah(async (_req, res) => res.json(await Notification.find().sort({ createdAt: -1 }).limit(100))));
+r.get('/notifications', ah(async (_req, res) => res.json(await Notification.find({ userId: null }).sort({ createdAt: -1 }).limit(100))));
 r.post('/notifications', ah(async (req, res) => {
   const title = str(req.body.title, 120), body = str(req.body.body, 500);
   const type = ['announce', 'market', 'result'].includes(req.body.type) ? req.body.type : 'announce';
@@ -267,7 +267,7 @@ r.post('/notifications', ah(async (req, res) => {
   res.status(201).json(n);
 }));
 r.delete('/notifications/:id', ah(async (req, res) => {
-  const n = await Notification.findByIdAndDelete(oid(req.params.id));
+  const n = await Notification.findOneAndDelete({ _id: oid(req.params.id), userId: null });
   if (!n) throw httpError(404, 'Not found.');
   logActivity(who(req), 'Deleted notification', n.title);
   res.json({ ok: true });
@@ -298,24 +298,37 @@ r.put('/settings', ah(async (req, res) => {
 r.get('/bank', ah(async (_req, res) => {
   const settings = await Settings.findOne({ key: 'app' }).select('+merchantUpi').lean();
   res.set('Cache-Control', 'no-store');
-  res.json(settings?.merchantUpi ?? { merchantName: '', upiId: '' });
+  res.json({ merchantName: '', upiId: '', merchantCode: '', ...settings?.merchantUpi });
 }));
 
 r.put('/bank', ah(async (req, res) => {
   const merchantName = typeof req.body?.merchantName === 'string' ? req.body.merchantName.trim() : '';
   const upiId = typeof req.body?.upiId === 'string' ? req.body.upiId.trim() : '';
+  const suppliedCode = req.body?.merchantCode;
+  const merchantCode = typeof suppliedCode === 'string' ? suppliedCode.trim() : '';
   if (!merchantName || merchantName.length > 80 || /[\x00-\x1f\x7f]/u.test(merchantName)) {
     throw httpError(400, 'Enter a merchant display name of up to 80 characters.');
   }
   if (upiId.length > 160 || !/^[a-z0-9][a-z0-9._+-]*@[a-z0-9][a-z0-9.-]*$/i.test(upiId)) {
     throw httpError(400, 'Enter a merchant UPI ID in the format name@provider.');
   }
+  if ((suppliedCode !== undefined && typeof suppliedCode !== 'string') || (merchantCode && !/^\d{4}$/.test(merchantCode))) {
+    throw httpError(400, 'Enter the four-digit merchant category code supplied by your provider.');
+  }
   const settings = await getSettings();
-  const merchantUpi = { merchantName, upiId };
-  await Settings.updateOne({ _id: settings._id }, { $set: { merchantUpi } });
+  const storedCode = suppliedCode !== undefined ? merchantCode : {
+    $cond: [
+      { $eq: ['$merchantUpi.upiId', { $literal: upiId }] },
+      { $ifNull: ['$merchantUpi.merchantCode', ''] },
+      '',
+    ],
+  };
+  const saved = await Settings.findByIdAndUpdate(settings._id, [{
+    $set: { merchantUpi: { merchantName: { $literal: merchantName }, upiId: { $literal: upiId }, merchantCode: storedCode } },
+  }], { new: true }).select('+merchantUpi').lean();
   await logActivity(who(req), 'Updated merchant UPI details');
   res.set('Cache-Control', 'no-store');
-  res.json(merchantUpi);
+  res.json(saved.merchantUpi);
 }));
 
 function bankAccountFields(account) {

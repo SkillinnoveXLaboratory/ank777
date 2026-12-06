@@ -4,7 +4,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Pill, StateView, Txt } from '../../components/ui';
+import { StateView, Txt } from '../../components/ui';
 import Marquee from '../../components/Marquee';
 import { useDrawer } from '../../components/Drawer';
 import { openCall, openWhatsApp } from '../../components/SupportContent';
@@ -56,7 +56,7 @@ export default function Home() {
       {config?.banners?.length > 0 && <Banners banners={config.banners} />}
       <View style={styles.listHead}>
         <Txt w="bold" size={S.md}>{"Today's Markets"}</Txt>
-        {markets.data && <Txt size={S.xs} w="medium" color={C.muted}>{markets.data.length} markets</Txt>}
+        {markets.data && <Txt size={S.xs} w="medium" color={C.muted}>{markets.data.length} {markets.data.length === 1 ? 'market' : 'markets'}</Txt>}
       </View>
     </View>
   );
@@ -123,36 +123,30 @@ function MarketCard({ m }) {
   const st = m.entryWindow
     ? STATUS[canPlay ? 'running' : m.entryWindow.reason === 'holiday' ? 'holiday' : 'closed']
     : STATUS[m.status] || STATUS.closed;
-  const declared = m.result?.complete;
   return (
-    <Pressable onPress={() => router.push(`/market/${m.id}`)} style={({ pressed }) => [styles.card, pressed && { transform: [{ scale: 0.99 }] }]}>
-      <View style={[styles.accent, { backgroundColor: st.fg }]} />
-      <View style={{ flex: 1, paddingLeft: 6 }}>
-        <Txt w="bold" size={S.md} numberOfLines={1} style={{ letterSpacing: 0.3 }}>{m.name}</Txt>
-        <Txt w="black" size={S.lg + 1} color={declared ? C.deep : m.result ? C.orange : '#C9A66B'} style={{ letterSpacing: 2, marginVertical: 2 }}>{m.text}</Txt>
+    <View style={styles.card}>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Pressable onPress={() => router.push(`/market/${m.id}`)} accessibilityRole="button" accessibilityLabel={`${m.name} result details`}>
+          <Txt w="bold" size={S.base} numberOfLines={1}>{m.name}</Txt>
+          <Txt w="bold" size={S.lg} color={C.deep} style={styles.result}>{m.text}</Txt>
+        </Pressable>
         <View style={styles.times}>
           <View><Txt size={S.xs} color={C.muted}>Open Time</Txt><Txt w="semibold" size={S.sm}>{fmt12(m.openTime)}</Txt></View>
           <View style={styles.divider} />
           <View><Txt size={S.xs} color={C.muted}>Close Time</Txt><Txt w="semibold" size={S.sm}>{fmt12(m.closeTime)}</Txt></View>
         </View>
-        {canPlay && (
-          <Pressable onPress={(event) => { event.stopPropagation(); router.push(`/play/${m.id}`); }}
-            accessibilityRole="button" accessibilityLabel={`Play ${m.name}`} style={styles.practiceButton}>
-            <Ionicons name="game-controller-outline" size={16} color={C.brown} />
-            <Txt w="bold" size={S.xs} color={C.brown}>Play</Txt>
-          </Pressable>
-        )}
       </View>
       <View style={styles.side}>
-        <Pill label={m.entryWindow ? practiceEntryLabel(m.entryWindow) : m.statusLabel} fg={st.fg} bg={st.bg} style={{ alignSelf: 'center' }} />
-        <Pressable onPress={() => router.push(`/charts?m=${m.id}`)} hitSlop={6} accessibilityLabel={`${m.name} chart`}>
-          <LinearGradient colors={G.brand} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.play}>
-            <Ionicons name="play" size={22} color="#fff" style={{ marginLeft: 3 }} />
-          </LinearGradient>
+        <Txt w="semibold" size={11} color={st.fg} style={styles.status}>{m.entryWindow ? practiceEntryLabel(m.entryWindow) : m.statusLabel}</Txt>
+        <Pressable onPress={() => router.push(`/play/${m.id}`)} accessibilityRole="button" accessibilityLabel={`Play ${m.name}`} style={styles.play}>
+          <Ionicons name="play" size={16} color={C.deep} />
+          <Txt w="bold" size={S.xs} color={C.deep}>Play</Txt>
         </Pressable>
-        <Txt w="semibold" size={S.xs} color={C.sub}>View Chart</Txt>
+        <Pressable onPress={() => router.push({ pathname: '/charts', params: { m: m.id } })} accessibilityLabel={`${m.name} charts`} hitSlop={6}>
+          <Txt w="semibold" size={S.xs} color={C.sub}>Charts</Txt>
+        </Pressable>
       </View>
-    </Pressable>
+    </View>
   );
 }
 
@@ -169,13 +163,12 @@ const styles = StyleSheet.create({
   contact: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   cIc: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   listHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 18, marginTop: 18, marginBottom: 10 },
-  card: { flexDirection: 'row', backgroundColor: '#fff', marginHorizontal: 14, marginBottom: 12, borderRadius: 18, paddingVertical: 14, paddingRight: 12, paddingLeft: 12, overflow: 'hidden', ...shadow(1) },
-  accent: { position: 'absolute', left: 0, top: 16, bottom: 16, width: 4, borderTopRightRadius: 4, borderBottomRightRadius: 4 },
+  card: { flexDirection: 'row', gap: 10, backgroundColor: '#fff', marginHorizontal: 12, marginBottom: 8, borderRadius: 10, borderWidth: 1, borderColor: C.line, padding: 12 },
+  result: { letterSpacing: 1, marginVertical: 3 },
+  status: { textAlign: 'right' },
   times: { flexDirection: 'row', alignItems: 'center', gap: 16, marginTop: 2 },
-  practiceButton: { alignSelf: 'flex-start', flexDirection: 'row', gap: 6, alignItems: 'center',
-    marginTop: 8, paddingHorizontal: 12, minHeight: 44, borderRadius: 12, backgroundColor: C.amberSoft },
   divider: { width: 1, height: 28, backgroundColor: C.line },
-  side: { width: 84, alignItems: 'center', justifyContent: 'space-between', gap: 6 },
-  play: { width: 50, height: 50, borderRadius: 25, alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: C.amberSoft },
+  side: { width: 94, alignItems: 'flex-end', justifyContent: 'center', gap: 6 },
+  play: { flexDirection: 'row', gap: 5, minHeight: 44, paddingHorizontal: 12, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: C.amberSoft },
   foot: { textAlign: 'center', marginTop: 4 },
 });

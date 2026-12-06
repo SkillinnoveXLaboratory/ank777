@@ -11,9 +11,10 @@
       "bundleIdentifier": "com.skillinnovex.ank777"
     },
     "android": {
+      "icon": "./assets/app_launch_logo.png",
       "adaptiveIcon": {
-        "backgroundColor": "#FF9F0A",
-        "foregroundImage": "./assets/ank777.png"
+        "backgroundColor": "#FFFFFF",
+        "foregroundImage": "./assets/app_launch_logo.png"
       },
       "package": "com.skillinnovex.ank777",
       "versionCode": 1

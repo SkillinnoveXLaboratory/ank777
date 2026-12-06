@@ -2,7 +2,7 @@ import { addDays, dateKey, isValidPanna, minutesNow, overnight, runningDay, toMi
 export { playRoundDate as currentRound, runningDay } from './results.js';
 
 export const games = {
-  ank: { label: 'Single Ank', digits: 1, award: 90 },
+  ank: { label: 'Single Ank', digits: 1, award: 960 },
   jodi: { label: 'Jodi', digits: 2, award: 900 },
   single: { label: 'Single Panna', digits: 3, distinct: 3, award: 1500 },
   double: { label: 'Double Panna', digits: 3, distinct: 2, award: 3000 },
@@ -14,6 +14,8 @@ export const games = {
   full: { label: 'Full Sangam', digits: 6, award: 100000, paired: true },
 };
 export const cost = 10;
+export const maxEntryPoints = 10_000;
+export const maxGameAward = 100_000;
 const roundEntryLimit = 200;
 
 const pannaOrder = [...'1234567890'];

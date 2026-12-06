@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, View } from 'react-native';
+import { requireOptionalNativeModule } from 'expo';
+import { Modal, Platform, StyleSheet, View } from 'react-native';
 import { api } from '../lib/api';
 import { useSession } from '../lib/session';
 import { getItem, removeItem, setItem } from '../lib/storage';
@@ -9,7 +10,19 @@ import PointAmountFields from './PointAmountFields';
 import { Btn, Card, ErrorText, Txt } from './ui';
 
 const newRequestId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+const upiApps = [
+  ['Google Pay', 'com.google.android.apps.nbu.paisa.user'],
+  ['PhonePe', 'com.phonepe.app'],
+  ['Paytm', 'net.one97.paytm'],
+  ['Other UPI app', null],
+];
+
 const rupees = (paise) => (paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const pickerStyles = StyleSheet.create({
+  backdrop: { flex: 1, padding: 24, backgroundColor: '#15110c66', justifyContent: 'center' },
+  dialog: { backgroundColor: '#fff', borderRadius: 14, padding: 18, gap: 8, width: '100%', maxWidth: 440, alignSelf: 'center' },
+});
 
 export default function UpiTopUps({ userId, data, onChanged }) {
   const { token } = useSession();
@@ -19,6 +32,7 @@ export default function UpiTopUps({ userId, data, onChanged }) {
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(null);
   const [error, setError] = useState('');
+  const [pickerOpen, setPickerOpen] = useState(false);
   const sending = useRef(false);
   const draft = useRef(null);
   useEffect(() => {
@@ -72,7 +86,7 @@ export default function UpiTopUps({ userId, data, onChanged }) {
     return () => clearTimeout(timer);
   }, [busy, pending, ready, sendSavedReturn]);
 
-  const submit = async () => {
+  const submit = async (label, packageName) => {
     if (sending.current || pending || !ready || !available || !valid) return;
     sending.current = true;
     setBusy(true);
@@ -81,14 +95,25 @@ export default function UpiTopUps({ userId, data, onChanged }) {
       const { startActivityAsync } = await import('expo-intent-launcher');
       if (draft.current?.points !== points) draft.current = { points, requestId: newRequestId() };
       const order = await api('/play/wallet/upi', { method: 'POST', token, body: draft.current });
-      draft.current = null;
-      setAmount('');
       let result;
       try {
-        result = await startActivityAsync('android.intent.action.VIEW', { data: order.upiUrl });
+        if (packageName) {
+          const launcher = requireOptionalNativeModule('AnkUpi');
+          if (!launcher) {
+            setError('Use a new Ank777 Android build to choose this app, or select Other UPI app.');
+            return;
+          }
+          result = await launcher.startPayment(order.upiUrl, packageName);
+        } else {
+          result = await startActivityAsync('android.intent.action.VIEW', { data: order.upiUrl });
+        }
       } catch {
-        setError('Android could not open a UPI app for this payment.');
+        setError(`Could not open ${label}. Try another installed UPI app.`);
+        return;
       }
+      draft.current = null;
+      setAmount('');
+      setPickerOpen(false);
       await recordReturn({ id: order.id, returned: upiActivityReturn(result) });
     } catch (failure) {
       setError(failure.message);
@@ -118,7 +143,21 @@ export default function UpiTopUps({ userId, data, onChanged }) {
       )}
       <ErrorText>{error || (amount && !valid ? `Enter a whole number up to ${data.maxPoints.toLocaleString()}.` : '')}</ErrorText>
       {(pending || available) && <Btn title={pending ? 'Retry sending activity' : valid ? `Pay ₹${rupees(points * 100)} by UPI` : 'Pay by UPI'}
-        onPress={pending ? () => sendSavedReturn(pending) : submit} loading={busy} disabled={!ready || (!pending && !valid)} />}
+        onPress={pending ? () => sendSavedReturn(pending) : () => { setError(''); setPickerOpen(true); }} loading={busy} disabled={!ready || (!pending && !valid)} />}
+      <Modal visible={pickerOpen} transparent animationType="fade"
+        onRequestClose={() => { if (!busy) setPickerOpen(false); }}>
+        <View style={pickerStyles.backdrop}>
+          <View style={pickerStyles.dialog} accessibilityViewIsModal>
+            <Txt w="bold" size={S.md}>Choose a UPI app</Txt>
+            <Txt size={S.sm} color={C.sub}>Amount ₹{rupees(points * 100)}</Txt>
+            <ErrorText>{error}</ErrorText>
+            {upiApps.map(([label, packageName]) => (
+              <Btn key={label} title={label} kind="outline" disabled={busy} onPress={() => submit(label, packageName)} />
+            ))}
+            <Btn title="Cancel" kind="soft" disabled={busy} onPress={() => { setError(''); setPickerOpen(false); }} />
+          </View>
+        </View>
+      </Modal>
       {data.orders.map((order) => (
         <View key={order.id} style={{ borderTopWidth: 1, borderColor: C.line, paddingTop: 9 }}>
           <Txt w="semibold" size={S.sm}>₹{rupees(order.expectedPaise)} · {order.points.toLocaleString()} points</Txt>

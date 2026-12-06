@@ -11,7 +11,7 @@ export default function Dashboard({ go }) {
       <Loading error={error} loading={loading && !d} retry={reload} />
       {d && <>
         <div className="stats">
-          <Stat icon={Users} label="Registered users" value={d.users} sub={`${d.activeUsers} active · ${d.newUsers} new today`} tone="amber" />
+          <Stat icon={Users} label="Registered users" value={d.users} sub={`${d.activeUsers} active · ${d.newUsers} new today`} tone="users" />
           <Stat icon={Store} label="Active markets" value={d.markets} sub="Shown in the app" tone="blue" />
           <Stat icon={CheckCircle2} label="Declared today" value={d.declared} sub={`of ${d.markets} markets`} tone="green" />
           <Stat icon={Clock3} label="Results pending" value={d.pending} sub="Market time passed, not published" tone={d.pending ? 'red' : 'gray'} onClick={() => go('results')} />

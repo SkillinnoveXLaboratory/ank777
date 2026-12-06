@@ -8,7 +8,7 @@ import { timeAgo, useApi } from '../../lib/format';
 import { useSession } from '../../lib/session';
 import { C, S, shadow } from '../../lib/theme';
 
-const ICON = { result: ['trophy', C.deep, C.amberSoft], market: ['time', C.blue, C.blueSoft], announce: ['megaphone', C.green, C.greenSoft] };
+const ICON = { practice: ['trophy-outline', C.deep, C.amberSoft], result: ['trophy', C.deep, C.amberSoft], market: ['time', C.blue, C.blueSoft], announce: ['megaphone', C.green, C.greenSoft] };
 
 export default function Notifications() {
   const { setUnread } = useSession();
@@ -22,7 +22,11 @@ export default function Notifications() {
     setData({ items, unread: items.filter((n) => !n.read).length });
     try { await api('/me/notifications/read', { method: 'POST', body: all ? { all: true } : { ids } }); } catch { /* next refresh fixes */ }
   };
-  const open = (n) => { if (!n.read) markRead([n.id]); if (n.marketId) router.push(`/market/${n.marketId}`); };
+  const open = (n) => {
+    if (!n.read) markRead([n.id]);
+    if (n.type === 'practice') router.push({ pathname: '/bids', params: { marketId: n.marketId, status: 'won' } });
+    else if (n.marketId) router.push(`/market/${n.marketId}`);
+  };
   const items = (data?.items || []).filter((n) => tab === 'all' || n.type === tab);
 
   return (
@@ -34,7 +38,7 @@ export default function Notifications() {
         data={items}
         keyExtractor={(n) => n.id}
         contentContainerStyle={{ padding: 14, paddingBottom: 24 }}
-        ListHeaderComponent={<Chips options={[['all', 'All'], ['result', 'Results'], ['market', 'Market'], ['announce', 'News']]} value={tab} onChange={setTab} style={{ marginBottom: 12 }} />}
+        ListHeaderComponent={<Chips options={[['all', 'All'], ['result', 'Results'], ['practice', 'Wins'], ['market', 'Market'], ['announce', 'News']]} value={tab} onChange={setTab} style={{ marginBottom: 12 }} />}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={pull} colors={[C.orange]} />}
         ListEmptyComponent={<StateView loading={loading && !data} error={error} onRetry={reload} empty="No notifications yet. You'll see results and announcements here." emptyIcon="notifications-off-outline" />}
         renderItem={({ item: n }) => {

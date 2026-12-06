@@ -114,12 +114,12 @@ export default function Wallet() {
   };
   return (
     <View style={{ flex: 1 }}>
-      <Header title="Practice Wallet" />
+      <Header plain title="Practice Wallet" />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 12 }} refreshControl={<RefreshControl refreshing={wallet.refreshing || entries.refreshing || upi.refreshing} onRefresh={refresh} tintColor={C.orange} />}>
         <Card>
           <Txt color={C.muted}>{upi.data?.enabled ? 'Point balance' : 'Demo point balance'}</Txt>
           <Txt w="black" size={S.xl}>{wallet.data ? wallet.data.balance.toLocaleString() : '—'}</Txt>
-          <Txt size={S.sm} color={C.muted}>{upi.data?.enabled ? 'UPI top-ups appear in your balance after review.' : 'Demo points are free and have no cash value.'}</Txt>
+          <Txt size={S.sm} color={C.muted}>{upi.data?.enabled ? 'UPI top-ups appear in your balance after review.' : 'Free demo points have no cash value and cannot be withdrawn.'}</Txt>
         </Card>
         {user?.id && (upi.data?.enabled === false || (!upi.data && !!upi.error))
           && <AddPoints key={user.id} userId={user.id} onAdded={wallet.reload} />}

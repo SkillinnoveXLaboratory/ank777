@@ -14,6 +14,7 @@ const topUpSchema = new Schema({
   points: { type: Number, required: true },
   merchantName: String,
   upiId: String,
+  merchantCode: String,
   reportedStatus: String,
   reportedReference: String,
   returnedAt: Date,
@@ -53,13 +54,14 @@ export async function createUpiTopUp(user, { points, requestId } = {}) {
     throw httpError(400, 'Enter a valid whole-point amount.');
   }
   const settings = await Settings.findOne({ key: 'app' }).select('+merchantUpi').lean();
-  const { upiId, merchantName } = settings?.merchantUpi ?? {};
+  const { upiId, merchantName, merchantCode } = settings?.merchantUpi ?? {};
   if (!upiId || !merchantName) throw httpError(409, 'UPI checkout is unavailable.');
   const userId = user._id;
   const order = await UpiTopUp.findOneAndUpdate(
     { userId, requestId },
     { $setOnInsert: {
       userId, requestId, points, expectedPaise: points * 100, upiId, merchantName,
+      merchantCode,
       payerName: user.name, payerPhone: user.phone,
     } },
     { upsert: true, new: true, timestamps: { updatedAt: false } },
@@ -70,6 +72,7 @@ export async function createUpiTopUp(user, { points, requestId } = {}) {
     pa: order.upiId, pn: order.merchantName, tr: String(order._id),
     am: (order.expectedPaise / 100).toFixed(2), cu: 'INR', tn: 'Ank777 points',
   });
+  if (order.merchantCode) query.set('mc', order.merchantCode);
   return { ...upiTopUpView(order), upiUrl: `upi://pay?${query}` };
 }
 

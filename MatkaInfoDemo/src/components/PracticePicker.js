@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
-import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { Btn, Field, Segmented, StateView, Txt } from './ui';
 import { useApi } from '../lib/format';
@@ -22,17 +21,17 @@ const digits = [...'0123456789'];
 export function PracticeGameGrid({ games, selected, onChange }) {
   return (
     <View style={styles.gameGrid}>
-      {tiles.filter(({ game }) => games[game]).map(({ game, label, icon, background, ink }) => {
+      {tiles.filter(({ game }) => games[game]).map(({ game, label, icon }) => {
         const active = selected === game || (game === 'half_open' && selected === 'half_close');
         return (
           <Pressable key={game} onPress={() => onChange(game)} accessibilityRole="button" accessibilityState={{ selected: active }}
             accessibilityLabel={label} style={({ pressed }) => [styles.gameTile, active && styles.gameTileActive, pressed && styles.pressed]}>
-            <LinearGradient colors={background} style={styles.gameInterior}>
+            <View style={styles.gameInterior}>
               <View style={styles.icon}>
-                <Ionicons name={icon} size={22} color={ink} />
+                <Ionicons name={icon} size={22} color={C.deep} />
               </View>
-              <Txt w={active ? 'bold' : 'semibold'} size={S.xs} color={ink} style={styles.gameLabel}>{label}</Txt>
-            </LinearGradient>
+              <Txt w={active ? 'bold' : 'semibold'} size={S.sm} color={C.ink} style={styles.gameLabel}>{label}</Txt>
+            </View>
           </Pressable>
         );
       })}
@@ -41,7 +40,7 @@ export function PracticeGameGrid({ games, selected, onChange }) {
 }
 
 export function PracticeNumberPicker({ game, rule, value, onChange }) {
-  const [mode, setMode] = useState('presets');
+  const [mode, setMode] = useState('custom');
   const [input, setInput] = useState('');
   const [filter, setFilter] = useState({ prefix: '', page: 1 });
   const showPresets = mode === 'presets';
@@ -52,8 +51,8 @@ export function PracticeNumberPicker({ game, rule, value, onChange }) {
 
   return (
     <View style={styles.picker}>
-      <Segmented options={[[ 'presets', 'Select number' ], [ 'custom', 'Custom entry' ]]} value={mode}
-        onChange={(next) => { if (next !== mode) { onChange(''); setMode(next); } }} />
+      <Segmented options={[[ 'custom', 'Enter number' ], [ 'presets', 'Browse numbers' ]]} value={mode}
+        onChange={setMode} />
       {showPresets ? (
         <>
           {rule.digits > 1 && (
@@ -128,10 +127,10 @@ function NumberButton({ value, active, onPress }) {
 
 const styles = StyleSheet.create({
   gameGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8 },
-  gameTile: { width: '32%', minHeight: 83, borderRadius: 15, borderWidth: 2, borderColor: C.line, overflow: 'hidden' },
+  gameTile: { width: '49%', minHeight: 84, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: '#fff' },
   gameTileActive: { borderColor: C.orange },
-  gameInterior: { flex: 1, gap: 5, paddingVertical: 8, paddingHorizontal: 3, alignItems: 'center', justifyContent: 'center' },
-  icon: { width: 37, height: 37, borderRadius: 12, backgroundColor: '#FFFFFFCC', alignItems: 'center', justifyContent: 'center' },
+  gameInterior: { flex: 1, gap: 8, padding: 10, alignItems: 'center', justifyContent: 'center' },
+  icon: { width: 37, height: 37, borderRadius: 10, backgroundColor: C.amberSoft, alignItems: 'center', justifyContent: 'center' },
   gameLabel: { textAlign: 'center' },
   pressed: { opacity: 0.75 },
   picker: { gap: 9 },

@@ -18,13 +18,13 @@ export function Logo({ size = 96, ring = true }) {
   );
 }
 
-/** Gradient header used on inner screens. */
-export function Header({ title, subtitle, right, back = true }) {
+export function Header({ title, subtitle, right, back = true, plain = false }) {
   const insets = useSafeAreaInsets();
-  return (
-    <LinearGradient colors={G.header} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.header, { paddingTop: insets.top + 10 }]}>
+  const layout = [styles.header, { paddingTop: insets.top + 10 }];
+  const content = (
+    <>
       {back ? (
-        <Pressable onPress={() => (router.canGoBack() ? router.back() : router.replace('/home'))} style={styles.headerBtn} hitSlop={8} accessibilityLabel="Back">
+        <Pressable onPress={() => (router.canGoBack() ? router.back() : router.replace('/home'))} style={[styles.headerBtn, plain && styles.headerBtnPlain]} hitSlop={8} accessibilityLabel="Back">
           <Ionicons name="arrow-back" size={22} color={C.ink} />
         </Pressable>
       ) : <View style={{ width: 8 }} />}
@@ -33,7 +33,10 @@ export function Header({ title, subtitle, right, back = true }) {
         {!!subtitle && <Txt size={S.xs} color={C.brown} numberOfLines={1}>{subtitle}</Txt>}
       </View>
       {right}
-    </LinearGradient>
+    </>
+  );
+  return plain ? <View style={[...layout, styles.headerPlain]}>{content}</View> : (
+    <LinearGradient colors={G.header} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={layout}>{content}</LinearGradient>
   );
 }
 
@@ -144,6 +147,8 @@ export const ErrorText = ({ children }) => (children ? <View style={styles.error
 export const styles = StyleSheet.create({
   logoRing: { backgroundColor: 'rgba(255,255,255,0.55)', alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: 'rgba(255,255,255,0.9)' },
   header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingBottom: 14 },
+  headerPlain: { borderBottomWidth: 1, borderColor: C.line, backgroundColor: '#fff', paddingBottom: 10 },
+  headerBtnPlain: { backgroundColor: C.amberSoft, borderRadius: 10 },
   headerBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.5)', alignItems: 'center', justifyContent: 'center' },
   btn: { borderRadius: 14, overflow: 'hidden' },
   btnGrad: { borderRadius: 14 },

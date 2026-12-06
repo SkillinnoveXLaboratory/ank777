@@ -30,14 +30,15 @@ const NAV = [
   { id: 'activity', label: 'Activity Log', icon: Activity, el: ActivityPage },
 ];
 
-const routeFromHash = () => { const id = window.location.hash.replace('#/', '').split('?')[0]; return NAV.some((n) => n.id === id) ? id : 'dashboard'; };
+const routeFromHash = (hash) => { const id = hash.replace('#/', '').split('?')[0]; return NAV.some((n) => n.id === id) ? id : 'dashboard'; };
 
 export default function App() {
   const [authed, setAuthed] = useState(!!session.token);
-  const [route, setRoute] = useState(routeFromHash);
+  const [hash, setHash] = useState(() => window.location.hash);
+  const route = routeFromHash(hash);
   const [menu, setMenu] = useState(false);
   useEffect(() => { setUnauthorizedHandler(() => setAuthed(false)); }, []);
-  useEffect(() => { const h = () => { setRoute(routeFromHash()); setMenu(false); }; window.addEventListener('hashchange', h); return () => window.removeEventListener('hashchange', h); }, []);
+  useEffect(() => { const h = () => { setHash(window.location.hash); setMenu(false); }; window.addEventListener('hashchange', h); return () => window.removeEventListener('hashchange', h); }, []);
 
   if (!authed) return <Login onDone={() => setAuthed(true)} />;
   const Current = NAV.find((n) => n.id === route).el;
@@ -48,7 +49,7 @@ export default function App() {
         <div className="side-brand"><span className="logo-dot">A</span><div><b>Admin Console</b><small>Results & information</small></div></div>
         <nav>
           {NAV.map(({ id, label, icon: Icon }) => (
-            <a key={id} href={`#/${id}`} className={route === id ? 'on' : ''}><Icon size={18} /><span>{label}</span></a>
+            <a key={id} href={`#/${id}`} className={route === id ? 'on' : ''} aria-current={route === id ? 'page' : undefined}><Icon size={18} /><span>{label}</span></a>
           ))}
         </nav>
         <button className="side-out" onClick={() => { session.set(''); setAuthed(false); }}><LogOut size={18} /> Sign out</button>
@@ -60,7 +61,7 @@ export default function App() {
           <span className="crumb"><CalendarClock size={16} /> {new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>
           <span className="who">Administrator</span>
         </header>
-        <Current go={go} />
+        <Current key={hash} go={go} />
       </main>
     </div>
   );

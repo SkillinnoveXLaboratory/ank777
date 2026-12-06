@@ -63,12 +63,15 @@ slotResultSchema.index({ kind: 1, date: 1, time: 1 }, { unique: true });
 const notificationSchema = new Schema({
   title: { type: String, required: true, maxlength: 120 },
   body: { type: String, required: true, maxlength: 500 },
-  type: { type: String, enum: ['result', 'market', 'announce'], default: 'announce' },
+  type: { type: String, enum: ['result', 'market', 'announce', 'practice'], default: 'announce' },
   marketId: { type: Schema.Types.ObjectId, ref: 'Market' },
+  userId: { type: Schema.Types.ObjectId, ref: 'User' },
+  entryId: { type: Schema.Types.ObjectId, ref: 'PracticeEntry' },
   createdBy: String,
   pushed: { type: Number, default: 0 },
 }, { timestamps: true });
 notificationSchema.index({ createdAt: -1 });
+notificationSchema.index({ userId: 1, createdAt: -1 });
 
 const ticketSchema = new Schema({
   userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
@@ -91,7 +94,7 @@ otpSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 const faqSchema = new Schema({ q: String, a: String }, { _id: false });
 const bannerSchema = new Schema({ title: String, imageUrl: String, link: String, active: { type: Boolean, default: true } }, { _id: false });
 const slotGameSchema = new Schema({ enabled: { type: Boolean, default: true }, name: String, times: [String] }, { _id: false });
-const merchantUpiSchema = new Schema({ merchantName: String, upiId: String }, { _id: false });
+const merchantUpiSchema = new Schema({ merchantName: String, upiId: String, merchantCode: String }, { _id: false });
 const bankAccountSchema = new Schema({
   accountHolder: String, bankName: String, accountNumber: String, ifsc: String,
 }, { _id: false });
@@ -99,6 +102,7 @@ const bankAccountSchema = new Schema({
 // Singleton holding everything the app displays that an admin can change.
 const settingsSchema = new Schema({
   key: { type: String, default: 'app', unique: true },
+  gameRates: { type: Map, of: Number, select: false },
   merchantUpi: { type: merchantUpiSchema, select: false },
   bankAccount: { type: bankAccountSchema, select: false },
   appName: String,

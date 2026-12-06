@@ -12,17 +12,42 @@ export default function Games() {
       <Loading loading={games.loading} error={games.error} retry={games.reload} />
       {games.data && (
         <>
-          <Card>
+          <Card className="game-chooser">
             <Field label="Game">
               <select value={game} onChange={(event) => setGame(event.target.value)}>
                 {Object.entries(games.data).map(([id, rule]) => <option value={id} key={id}>{rule.label}</option>)}
               </select>
             </Field>
           </Card>
+          <GameRate key={`rate:${game}`} game={game} rule={games.data[game]} onSaved={games.reload} />
           <GameNumbers key={game} game={game} rule={games.data[game]} />
         </>
       )}
     </Page>
+  );
+}
+
+function GameRate({ game, rule, onSaved }) {
+  const [award, setAward] = useState('');
+  const [run, busy] = useAction();
+  const value = award || String(rule.award);
+  const submit = async (event) => {
+    event.preventDefault();
+    const result = await run(() => api(`${gamesPath}/${game}/rate`, {
+      method: 'PUT', body: { award: Number(value) },
+    }), 'Game rate saved');
+    if (result) { await onSaved(); setAward(''); }
+  };
+  return (
+    <Card title="Game rate">
+      <form onSubmit={submit} className="game-preset-search">
+        <Field label="Win points per 10 entered" hint="New entries use this rate. Previously placed entries keep their original rate.">
+          <input type="number" min="1" max="100000" step="1" required value={value}
+            onChange={(event) => setAward(event.target.value)} />
+        </Field>
+        <button className="btn primary" disabled={busy || Number(value) === rule.award}>Save rate</button>
+      </form>
+    </Card>
   );
 }
 

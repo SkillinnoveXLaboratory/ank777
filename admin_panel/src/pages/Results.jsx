@@ -7,10 +7,14 @@ import { Badge, Card, Empty, Field, Loading, Modal, Page, useAction, useLoad } f
 const shift = (date, n) => { const d = new Date(`${date}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
 export default function Results() {
-  const [date, setDate] = useState(todayIST());
+  const query = new URLSearchParams(window.location.hash.split('?')[1]);
+  const linkedDate = query.get('date');
+  const marketFilter = query.get('marketId');
+  const [date, setDate] = useState(() => linkedDate && /^\d{4}-\d{2}-\d{2}$/.test(linkedDate) && linkedDate <= todayIST() ? linkedDate : todayIST());
   const { data, error, loading, reload } = useLoad(() => api(`/admin/results?date=${date}`), [date]);
   const [historyFor, setHistoryFor] = useState(null);
   const isToday = data && date === data.today;
+  const rows = (data?.rows ?? []).filter((row) => !marketFilter || row.market.id === marketFilter);
 
   return (
     <Page title="Results" subtitle="Publish open and close results. The app updates instantly and users get a notification."
@@ -20,13 +24,14 @@ export default function Results() {
         <button className="icon-btn" onClick={() => setDate(shift(date, 1))} disabled={date >= todayIST()} aria-label="Next day"><ChevronRight size={18} /></button>
       </div>}>
       {data && !isToday && <div className="note">Editing <b>{fmtDate(date)}</b>. Use the market’s start date for rounds that close after midnight.</div>}
+      {marketFilter && <a className="btn ghost" href="#/results">Show all markets</a>}
       <Card>
         <Loading error={error} loading={loading && !data} retry={reload} />
-        {data && !data.rows.length && <Empty>Add markets first.</Empty>}
-        {data?.rows.length > 0 && (
+        {data && !rows.length && <Empty>No markets match this view.</Empty>}
+        {rows.length > 0 && (
           <table className="table results-table">
             <thead><tr><th>Market</th><th>Open result</th><th>Close result</th><th>Shown in app</th><th /></tr></thead>
-            <tbody>{data.rows.map((row) => <ResultRow key={`${row.market.id}-${date}`} row={row} date={date} canSchedule={row.canSchedule ?? isToday} onSaved={reload} onHistory={() => setHistoryFor(row.market)} />)}</tbody>
+            <tbody>{rows.map((row) => <ResultRow key={`${row.market.id}-${date}`} row={row} date={date} canSchedule={row.canSchedule ?? isToday} onSaved={reload} onHistory={() => setHistoryFor(row.market)} />)}</tbody>
           </table>
         )}
       </Card>

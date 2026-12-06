@@ -1,13 +1,14 @@
 import mongoose from 'mongoose';
 import { config } from './config.js';
-import { Market, Result, User } from './models.js';
+import { Market, Notification, Result, Settings, User } from './models.js';
 import { dateKey, visibleResult } from './results.js';
-import { cost, games, currentRound, motorCoverage, practiceWindow, reachedCutoff, runningDay, sortMotorDigits, validPick, winningValue } from './practice-rules.js';
+import { cost, games, maxEntryPoints, currentRound, motorCoverage, practiceWindow, reachedCutoff, runningDay, sortMotorDigits, validPick, winningValue } from './practice-rules.js';
 import { httpError } from './services.js';
 
 const { Schema, model } = mongoose;
 const ref = Schema.Types.ObjectId;
 const walletLimit = 1_000_000_000;
+const ledgerLimit = Number.MAX_SAFE_INTEGER;
 const roundSchema = new Schema({
   marketId: ref, date: String, openTime: String, closeTime: String, days: [Number],
   count: { type: Number, default: 0 }, voided: { type: Boolean, default: false },
@@ -18,7 +19,7 @@ const entrySchema = new Schema({
   roundId: { type: ref, index: true }, userId: ref, marketId: ref, marketName: String,
   date: String, game: String, half: String, value: String, requestId: String,
   coverage: { type: [String], default: undefined }, winningPick: String,
-  cost: Number, award: Number, credited: { type: Number, default: 0 },
+  cost: Number, unitPoints: Number, award: Number, credited: { type: Number, default: 0 },
   status: { type: String, default: 'pending', index: true },
 }, { timestamps: true });
 entrySchema.index({ userId: 1, requestId: 1 }, { unique: true });
@@ -57,9 +58,14 @@ export async function changePoints(userId, delta, fields, session, minimum = -In
   if (!user.matchedCount) throw httpError(409, 'Account unavailable.');
   // The wallet key is the user ID. The upsert and ledger share one transaction.
   await Wallet.updateOne({ _id: userId }, { $setOnInsert: { balance: 0 } }, { upsert: true, session });
+  // Earned points and refunds can take a balance above the top-up limit.
+  const maxBalance = delta > 0 && !['win', 'refund'].includes(fields.kind) ? walletLimit : ledgerLimit;
   const wallet = await Wallet.findOneAndUpdate({
     _id: userId,
-    balance: { $gte: Math.max(minimum, -walletLimit - delta), $lte: walletLimit - delta },
+    balance: {
+      $gte: Math.max(minimum, -ledgerLimit - Math.min(delta, 0)),
+      $lte: maxBalance - Math.max(delta, 0),
+    },
   }, { $inc: { balance: delta } }, { new: true, session });
   if (!wallet) throw httpError(409, 'Insufficient points or wallet limit exceeded.');
   const [row] = await Ledger.create([{ userId, delta, balance: wallet.balance, ...fields }], { session });
@@ -106,32 +112,45 @@ export async function adjustPoints(userId, body, actor) {
   });
 }
 
+export async function gameCatalog(session = null) {
+  const settings = await Settings.findOne({ key: 'app' }).select('+gameRates').session(session);
+  return Object.fromEntries(Object.entries(games).map(([game, rule]) => [
+    game, { ...rule, award: settings?.gameRates?.get(game) ?? rule.award },
+  ]));
+}
+
 export async function offer(market, now = new Date(), session = null) {
   const date = currentRound(market, now);
   const round = await Round.findOne({ marketId: market._id, date }).session(session);
   const result = await Result.findOne({ marketId: market._id, marketDate: date }).session(session);
-  return { round, date, ...practiceWindow(market, date, round, result, now), cost, games };
+  return { round, date, ...practiceWindow(market, date, round, result, now), cost };
 }
 
 export async function placeEntry(userId, body) {
-  const { marketId, requestId, date, game, half } = body;
+  const { marketId, requestId, date, game, half, points = cost, rate } = body;
+  if (!Number.isSafeInteger(points) || points < cost || points > maxEntryPoints) {
+    throw httpError(400, `Enter a whole number between ${cost} and ${maxEntryPoints} points.`);
+  }
   if (!validId(marketId) || !validRequest(requestId) || !validDate(date) || !validPick(game, half, body.value)) {
     throw httpError(400, 'Invalid market, session or selection.');
   }
   const rule = games[game];
   const value = rule.motor ? sortMotorDigits(body.value) : body.value;
   const coverage = rule.motor ? motorCoverage(game, value) : undefined;
-  const totalCost = cost * (coverage?.length ?? 1);
+  const totalCost = points * (coverage?.length ?? 1);
   return withMarket(marketId, async (market, session) => {
     const existing = await Entry.findOne({ userId, requestId }).session(session);
     if (existing) {
       if (String(existing.marketId) !== marketId || existing.game !== game || existing.half !== half
-        || existing.value !== value || existing.date !== date) throw httpError(409, 'Entry ID already used.');
+        || existing.value !== value || existing.date !== date || (existing.unitPoints ?? cost) !== points) throw httpError(409, 'Entry ID already used.');
       return existing;
     }
     const current = await offer(market, new Date(), session);
     if (date === current.date && current.reason === 'full') throw httpError(409, 'This round has reached its entry limit.');
     if (date !== current.date || !current[half]) throw httpError(409, 'This session is closed. Refresh for the current round.');
+    const awardRate = (await gameCatalog(session))[game].award;
+    if (rate !== undefined && rate !== awardRate) throw httpError(409, 'The game rate changed. Refresh and review the new rate.');
+    const award = Math.floor(points * awardRate / cost);
     const round = current.round || new Round({
       marketId, date, openTime: market.openTime, closeTime: market.closeTime, days: market.days,
     });
@@ -139,7 +158,7 @@ export async function placeEntry(userId, body) {
     await round.save({ session });
     const [entry] = await Entry.create([{
       roundId: round._id, userId, marketId, marketName: market.name, date, game, half, value,
-      requestId, coverage, cost: totalCost, award: rule.award,
+      requestId, coverage, cost: totalCost, unitPoints: points, award,
     }], { session });
     await changePoints(userId, -totalCost, { kind: 'entry', entryId: entry._id, reason: market.name }, session, totalCost);
     return entry;
@@ -175,6 +194,12 @@ export async function settleRound(roundId, now = new Date()) {
         if (entry.coverage) entry.winningPick = published;
         entry.credited = entry.award;
         await changePoints(entry.userId, entry.award, { kind: 'win', entryId: entry._id, reason: entry.marketName }, session);
+        await Notification.create([{
+          userId: entry.userId, entryId: entry._id, marketId: entry.marketId, type: 'practice',
+          title: 'Congratulations! Your entry passed',
+          body: `${entry.marketName} · ${games[entry.game].label} · ${published}. You won ${entry.award.toLocaleString('en-IN')} demo points.`,
+          createdBy: 'system',
+        }], { session });
       }
       await entry.save({ session });
     }
@@ -207,6 +232,7 @@ export async function voidRound(marketId, date, reason, actor) {
     for (const entry of await Entry.find({ roundId: round._id }).session(session)) {
       if (entry.credited) await changePoints(entry.userId, -entry.credited, { kind: 'reversal', reason, actor, entryId: entry._id }, session);
       await changePoints(entry.userId, entry.cost, { kind: 'refund', reason, actor, entryId: entry._id }, session);
+      await Notification.deleteOne({ userId: entry.userId, entryId: entry._id, type: 'practice' }).session(session);
       entry.status = 'void';
       await entry.save({ session });
     }

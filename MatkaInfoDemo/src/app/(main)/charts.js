@@ -25,9 +25,9 @@ export default function Charts() {
 
   return (
     <View style={{ flex: 1 }}>
-      <Header title={type === 'jodi' ? 'Jodi Chart' : 'Panna Chart'} subtitle={chart.data?.market?.name} />
+      <Header plain title={type === 'jodi' ? 'Jodi Chart' : 'Panel Chart'} subtitle={chart.data?.market?.name} />
       <View style={styles.controls}>
-        <Segmented options={[['jodi', 'Jodi Chart'], ['panna', 'Panna Chart']]} value={type} onChange={(v) => setParam('t', v)} />
+        <Segmented options={[['jodi', 'Jodi Chart'], ['panna', 'Panel Chart']]} value={type} onChange={(v) => setParam('t', v)} />
         {list.length > 0 && <MarketPicker markets={list} value={marketId} onChange={(v) => setParam('m', v)} />}
         <Field icon="search" placeholder="Find Jodi e.g. 45" value={q} onChangeText={(t) => setQ(t.replace(/\D/g, '').slice(0, 2))} keyboardType="number-pad" />
         <Chips options={[[8, '8 Weeks'], [12, '12 Weeks'], [26, '6 Months'], [52, '1 Year']]} value={weeks} onChange={setWeeks} />

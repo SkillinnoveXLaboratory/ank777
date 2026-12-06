@@ -25,14 +25,14 @@ export default function Markets() {
                 <tr key={m._id} className={m.active ? '' : 'dim'}>
                   <td className="muted">{m.sortOrder}</td>
                   <td className="strong">{m.name}</td>
-                  <td>{fmtTime(m.openTime)}</td>
-                  <td>{fmtTime(m.closeTime)}</td>
+                  <td className="nowrap">{fmtTime(m.openTime)}</td>
+                  <td className="nowrap">{fmtTime(m.closeTime)}</td>
                   <td>{m.days.length === 7 ? <Badge tone="green">Every day</Badge> : m.days.map((d) => DAYS[d]).join(', ')}</td>
                   <td><Toggle checked={m.active} onChange={() => toggle(m)} /></td>
-                  <td className="row-actions">
+                  <td><div className="row-actions">
                     <button className="icon-btn" title="Edit" onClick={() => setEdit(m)}><Pencil size={16} /></button>
                     <button className="icon-btn danger" title="Delete" onClick={() => remove(m)}><Trash2 size={16} /></button>
-                  </td>
+                  </div></td>
                 </tr>
               ))}
             </tbody>
