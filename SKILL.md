@@ -1,5 +1,25 @@
 # Ank777 — implementation contract (v3)
 
+## Dashboard and games refresh
+
+- [x] Dashboard with a compact market list and a direct Play action.
+- [x] Separate game picker and entry view, manual numbers and whole-point amounts starting at 10, plus existing number presets.
+- [x] Market-specific Jodi and Panel charts, kept accessible from Home and the menu.
+- [x] Sidebar Game Rates, editable in Admin → Games. Rates apply to new entries.
+- [x] My Bids tabs with pending, passed, failed and refunded results, plus private win notifications.
+- [x] Live Guessing filters for market, date, game and session with ranked selections, totals and player details. Incumbent result publishing settles matching entries.
+- [x] Keep the wallet and add a Google Pay, PhonePe and Paytm chooser for Android. Other UPI apps use the Android resolver.
+- [x] Compile the Android UPI launcher with Gradle (`:ank-upi:compileDebugKotlin`).
+- [ ] Verify each app opens and returns on a physical Android device with the new APK.
+- [x] Verify with 28 isolated server tests, 3 UPI response tests, app lint, Android and web bundle exports, and an admin production build.
+- [x] Verify in a browser with fixture data. Home launches Games, entries below 10 cannot be placed, a 25-point Single Ank entry shows a 2,400-point potential win, and rates, bid history, charts and wallet all open. Admin displays ranked numbers and player details, opens the selected market’s result page, and saves a changed game rate.
+
+Bank withdrawals and external redemption are outside the demo wallet's scope. The screenshots inform navigation and visual hierarchy. Ank777 keeps its own design.
+
+Android package IDs verified against the official store listings. [Google Pay](https://play.google.com/store/apps/details?id=com.google.android.apps.nbu.paisa.user) · [PhonePe](https://play.google.com/store/apps/details?id=com.phonepe.app) · [Paytm](https://play.google.com/store/apps/details?id=net.one97.paytm)
+
+The Android-specific launcher lives in `MatkaInfoDemo/modules/ank-upi`. Named app choices require a rebuilt Android client. The checkout amount and receiving account still come from the server.
+
 ## Product boundary
 
 Ank777 publishes results and runs optional practice games. Points are non-transferable
@@ -30,15 +50,17 @@ Pending orders remain reviewable after checkout is switched off.
    Play availability is shown separately from result timing. Before the Open cutoff, both
    sessions accept entries. After the Close cutoff, the next scheduled round starts at
    local midnight or at the prior round's overnight Close cutoff when that runs later.
-3. On a market's detail screen select Single Ank (one digit), Jodi (two digits), or
+3. Tap Play on a market card and select Single Ank (one digit), Jodi (two digits), or
    Single/Double/Triple Panna (three ordered digits with respectively three, two, or
-   one distinct digit). Ank and Panna have Open and Close sessions. Every entry costs
-   10 points. A match returns 90/900/1500/3000/9000 points respectively. Half Sangam
-   combines Open Ank + Close Panna or Open Panna + Close Ank for 10,000 points.
-   Full Sangam matches both Pannas for 100,000 points. These credits are demo rules.
+   one distinct digit). Ank and Panna have Open and Close sessions. Enter 10 to 10,000
+   whole points per number. Default win rates per 10 points are 960/900/1,500/3,000/9,000
+   respectively. Half Sangam combines Open Ank with Close Panna or Open Panna with
+   Close Ank for 10,000 points per 10. Full Sangam matches both Pannas for 100,000
+   points per 10. Admin can edit rates under Games. Each entry saves its calculated
+   award when placed. Fractions from scaling are rounded down to whole points.
    SP Motor builds all Single Pannas from a pool of 3–10 distinct digits. DP Motor
    builds all Double Pannas from a pool of 2–10 distinct digits. Each generated
-   Panna costs 10 points. One match credits the corresponding Single or Double Panna
+   Panna uses the entered amount. One match credits the corresponding Single or Double Panna
    award. The app previews all coverage and cost before confirmation.
    In Games, select a game and add, edit, or delete number presets. Both Half Sangam
    formats have their own lists. The app can browse and filter each list or enter a
@@ -50,7 +72,7 @@ Pending orders remain reviewable after checkout is switched off.
    10 and Jodi is the two anks in order. Practice-enabled markets enforce their cutoff
    before a result becomes public. Scheduled results settle once visible. A transaction
    applies the status, credits, and ledger together. The server retries unsettled entries.
-5. Use the admin-only Practice Report before or after publishing to see all entries
+5. Use the admin-only Live Guessing report before or after publishing to see all entries
    and their point totals by game, session, and selection. The report shows unique
    players and entry counts separately. The play screen tells participants that
    administrators can see selections before publication. If a played result
@@ -60,7 +82,8 @@ Pending orders remain reviewable after checkout is switched off.
 6. Verify on an isolated replica set with duplicate and concurrent requests, low
    balance, cutoff boundaries, midnight rollover, scheduled results and voids. Verify
    login, grants, play, results and the white-to-custom startup on a rebuilt APK.
-   The native launch screen shows the Ank777 logo on white. The app then renders
+   The installed Android app icon uses `MatkaInfoDemo/assets/app_launch_logo.png`.
+   The native launch screen shows the existing Ank777 splash logo on white. The app then renders
    its custom Splash component. The signed APK workflow checks the generated and
    packaged branding resources. Expo Go may display its own icon during launch.
 
@@ -80,13 +103,12 @@ and are edited in Admin → App Settings. Markets and results come from the data
 ## Mobile app (MatkaInfoDemo)
 
 **Look:** amber-gold gradient theme (`src/lib/theme.js`), Poppins font, white cards,
-rounded logo badge. Home matches the reference: hamburger + app name + bell with
-unread badge, scrolling red announcement, two Starline/Jackpot pill buttons,
-WhatsApp/phone row, market cards (name, `***-**-***` result, open/close time,
-status pill, orange play button → chart).
+rounded logo badge. Home has a compact market list with market name, result, open/close times, and
+separate Play and Charts actions. Announcements, support contacts, and special markets
+appear when enabled.
 
 **Navigation:** side drawer (`components/Drawer.js`) + 5-tab bottom bar
-(`components/BottomBar.js`): Charts · Stats · Home (raised centre) · Alerts · Support.
+(`components/BottomBar.js`): Home, My Bids, Charts, Wallet, and Support.
 
 | Route | Screen |
 |---|---|
@@ -96,6 +118,9 @@ status pill, orange play button → chart).
 | `/forgot` → `/otp` → `/reset` | Password reset via OTP |
 | `/help` | Public contacts + FAQ (before login) |
 | `/home` | Markets with live status/result, auto-refresh 60 s, pull to refresh, banners |
+| `/play/[id]` | Game picker, Open/Close selection, manual numbers and points, presets |
+| `/bids` | Player entries with Pending, Passed, Failed and Refunded tabs |
+| `/game-rates` | Current points awards by game for an entry of 10 points |
 | `/market/[id]` | Today's result tiles, Jodi/Panna/Stats shortcuts, last 10 results |
 | `/charts?m=&t=jodi\|panna` | Weekly chart (8 wk–1 yr), market picker, Jodi search, red-jodi highlight |
 | `/stats?m=` | Hot/cold digit, top jodi, digit frequency (all/open/close), top 5 jodi/panna, days since last seen |

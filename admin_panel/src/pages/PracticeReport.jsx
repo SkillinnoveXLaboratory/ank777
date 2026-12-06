@@ -47,8 +47,18 @@ function RoundReport({ marketId, date }) {
     () => api(`/admin/practice/report?marketId=${marketId}&date=${date}`), [marketId, date],
   );
   const [reason, setReason] = useState('');
+  const [game, setGame] = useState('');
+  const [half, setHalf] = useState('');
   const [run, busy] = useAction();
   const state = data?.state;
+  const allRows = data?.rows ?? [];
+  const activeGames = [...new Set(allRows.map((row) => row._id.game))];
+  const selectedGame = activeGames.includes(game) ? game : activeGames[0];
+  const activeHalves = [...new Set(allRows.filter((row) => row._id.game === selectedGame).map((row) => row._id.half))];
+  const selectedHalf = activeHalves.includes(half) ? half : activeHalves[0];
+  const rows = allRows.filter((row) => row._id.game === selectedGame && row._id.half === selectedHalf);
+  const entries = (data?.entries ?? []).filter((entry) => entry.game === selectedGame && entry.half === selectedHalf);
+  const winningNumber = data?.winners?.[`${selectedGame}:${selectedHalf}`];
 
   useEffect(() => {
     if (loading || busy || state === 'void' || state === 'settled') return;
@@ -75,27 +85,46 @@ function RoundReport({ marketId, date }) {
               <Badge tone={state === 'settled' ? 'green' : state === 'void' ? 'red' : 'amber'}>{roundStates[state] || state}</Badge>
               {data.totals && <> <b>{data.totals.players}</b> unique players · <b>{data.totals.count}</b> entries · <b>{data.totals.points.toLocaleString()}</b> points entered · <b>{data.totals.pending}</b> pending</>}
             </p>
+            <div className="row-2">
+              <Field label="Active game"><select value={selectedGame} onChange={(event) => { setGame(event.target.value); setHalf(''); }}>
+                {activeGames.map((key) => <option key={key} value={key}>{names[key] || key}</option>)}
+              </select></Field>
+              <Field label="Session"><select value={selectedHalf} onChange={(event) => setHalf(event.target.value)}>
+                {activeHalves.map((key) => <option key={key} value={key}>{halves[key]}</option>)}
+              </select></Field>
+            </div>
+            <p className="muted">{entries.length} entries · {entries.reduce((sum, entry) => sum + entry.cost, 0).toLocaleString()} points in this game and session</p>
+            <div className="report-note">
+              <span>{winningNumber ? `Published winning number ${winningNumber}` : 'Entries settle against the published market result.'}</span>
+              <a className="btn ghost sm" href={`#/results?marketId=${marketId}&date=${date}`}>Publish result</a>
+            </div>
+            <div className="report-scroll">
             <table className="table">
-              <thead><tr><th>Game</th><th>Session</th><th>Number</th><th>Players</th><th>Entries</th><th>Points entered</th><th>Win credits</th></tr></thead>
-              <tbody>{data.rows.map(({ _id: key, players, count, points, credited }) => (
+              <thead><tr><th>Rank</th><th>Number</th><th>Players</th><th>Entries</th><th>Points entered</th><th>Win credits</th><th>Result</th></tr></thead>
+              <tbody>{rows.map(({ _id: key, players, count, points, credited }, rank) => (
                 <tr key={`${key.game}-${key.half}-${key.value}`}>
-                  <td>{names[key.game] || key.game}</td><td>{halves[key.half]}</td><td className="mono">{key.value}</td>
-                  <td>{players ?? '—'}</td><td>{count}</td><td>{points}</td><td>{credited}</td>
+                  <td>{rank + 1}</td><td className="mono">{key.value}</td>
+                  <td>{players ?? '—'}</td><td>{count}</td><td>{points.toLocaleString()}</td><td>{credited.toLocaleString()}</td>
+                  <td>{state === 'void' ? <Badge>Refunded</Badge> : winningNumber
+                    ? <Badge tone={winningNumber === key.value ? 'green' : 'red'}>{winningNumber === key.value ? 'Passed' : 'Failed'}</Badge>
+                    : <Badge tone="amber">Pending</Badge>}</td>
                 </tr>
               ))}</tbody>
             </table>
+            </div>
           </>
         )}
       </Card>
-      {!!data?.entries?.length && (
+      {!!entries.length && (
         <Card>
           <details>
-            <summary>View all {data.entries.length} entries</summary>
+            <summary>View {entries.length} player entries</summary>
+            <div className="report-scroll">
             <table className="table">
-              <thead><tr><th>Game</th><th>Session</th><th>Number</th><th>Points</th><th>Status</th><th>Entered at</th></tr></thead>
-              <tbody>{data.entries.map((entry) => (
+              <thead><tr><th>Player</th><th>Number</th><th>Points</th><th>Status</th><th>Entered at</th></tr></thead>
+              <tbody>{entries.map((entry) => (
                 <tr key={entry._id}>
-                  <td>{names[entry.game] || entry.game}</td><td>{halves[entry.half]}</td>
+                  <td><b>{entry.player?.name || 'Player'}</b><br /><span className="muted">{entry.player?.phone || entry.userId}</span></td>
                   <td>
                     <span className="mono">{entry.value}</span>
                     {!!entry.coverage?.length && <details>
@@ -108,6 +137,7 @@ function RoundReport({ marketId, date }) {
                 </tr>
               ))}</tbody>
             </table>
+            </div>
           </details>
         </Card>
       )}

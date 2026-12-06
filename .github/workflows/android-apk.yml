@@ -57,7 +57,7 @@ jobs:
       - name: Generate native Android project
         run: npx expo prebuild --platform android --clean --no-install
 
-      - name: Verify native launcher and splash branding
+      - name: Verify app_launch_logo.png and native splash branding
         run: node scripts/check-android-branding.mjs
 
       - name: Build release APK
@@ -88,6 +88,8 @@ jobs:
           "$BT/apksigner" verify "$OUT"
           "$BT/aapt2" dump resources "$OUT" > "$RUNNER_TEMP/ank777-resources.txt"
           grep -F 'drawable/splashscreen_logo' "$RUNNER_TEMP/ank777-resources.txt"
+          grep -E 'mipmap/ic_launcher([[:space:]]|$)' "$RUNNER_TEMP/ank777-resources.txt"
+          grep -F 'mipmap/ic_launcher_round' "$RUNNER_TEMP/ank777-resources.txt"
           grep -F 'mipmap/ic_launcher_foreground' "$RUNNER_TEMP/ank777-resources.txt"
           "$BT/apksigner" verify --print-certs "$OUT" | grep -iE "certificate (DN|SHA-256 digest)" || true
           echo "APK_PATH=$OUT" >> "$GITHUB_ENV"

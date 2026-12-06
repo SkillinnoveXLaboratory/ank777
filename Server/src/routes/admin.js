@@ -257,7 +257,7 @@ r.delete('/slots/:id', ah(async (req, res) => {
 }));
 
 // ---- notifications -----------------------------------------------------------
-r.get('/notifications', ah(async (_req, res) => res.json(await Notification.find().sort({ createdAt: -1 }).limit(100))));
+r.get('/notifications', ah(async (_req, res) => res.json(await Notification.find({ userId: null }).sort({ createdAt: -1 }).limit(100))));
 r.post('/notifications', ah(async (req, res) => {
   const title = str(req.body.title, 120), body = str(req.body.body, 500);
   const type = ['announce', 'market', 'result'].includes(req.body.type) ? req.body.type : 'announce';
@@ -267,7 +267,7 @@ r.post('/notifications', ah(async (req, res) => {
   res.status(201).json(n);
 }));
 r.delete('/notifications/:id', ah(async (req, res) => {
-  const n = await Notification.findByIdAndDelete(oid(req.params.id));
+  const n = await Notification.findOneAndDelete({ _id: oid(req.params.id), userId: null });
   if (!n) throw httpError(404, 'Not found.');
   logActivity(who(req), 'Deleted notification', n.title);
   res.json({ ok: true });

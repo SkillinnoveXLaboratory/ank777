@@ -52,9 +52,10 @@ r.delete('/push-token', ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
+const notificationAudience = (userId) => ({ $or: [{ userId: null }, { userId }] });
 const TYPE_PREF = { result: 'results', market: 'market', announce: 'announce' };
 r.get('/notifications', ah(async (req, res) => {
-  const list = await Notification.find({ createdAt: { $gte: new Date(Date.now() - 30 * 86_400_000) } }).sort({ createdAt: -1 }).limit(100);
+  const list = await Notification.find({ ...notificationAudience(req.user._id), createdAt: { $gte: new Date(Date.now() - 30 * 86_400_000) } }).sort({ createdAt: -1 }).limit(100);
   const read = new Set(req.user.readNotifications.map(String));
   const visible = list.filter((n) => req.user.prefs?.[TYPE_PREF[n.type]] !== false);
   res.json({
@@ -64,8 +65,12 @@ r.get('/notifications', ah(async (req, res) => {
 }));
 
 r.post('/notifications/read', ah(async (req, res) => {
-  let ids = req.body.all ? (await Notification.find().sort({ createdAt: -1 }).limit(100).select('_id')).map((n) => n._id) : (req.body.ids || []);
-  ids = ids.filter((id) => mongoose.isValidObjectId(id));
+  const filter = notificationAudience(req.user._id);
+  if (!req.body.all) {
+    const ids = Array.isArray(req.body.ids) ? req.body.ids.slice(0, 100) : [];
+    filter._id = { $in: ids.filter((id) => typeof id === 'string' && mongoose.isValidObjectId(id)) };
+  }
+  const ids = (await Notification.find(filter).sort({ createdAt: -1 }).limit(100).select('_id')).map((n) => n._id);
   await User.updateOne({ _id: req.user._id }, { $addToSet: { readNotifications: { $each: ids } } });
   // keep the read list bounded
   await User.updateOne({ _id: req.user._id }, { $push: { readNotifications: { $each: [], $slice: -300 } } });

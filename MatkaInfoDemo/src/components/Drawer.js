@@ -33,12 +33,15 @@ function SideDrawer({ open, close }) {
 
   const go = (href) => { close(); setTimeout(() => router.navigate(href), 120); };
   const items = [
+    ['home-outline', 'Home', '/home'],
+    ['receipt-outline', 'My Bids', '/bids'],
+    ['pricetags-outline', 'Game Rates', '/game-rates'],
     ['person-circle-outline', 'My Profile', '/profile'],
     ['wallet-outline', 'Practice Wallet', '/wallet'],
     ...(config?.starline?.enabled ? [['star-outline', `${config.starline.name} Results`, '/slots/starline']] : []),
     ...(config?.jackpot?.enabled ? [['trophy-outline', `${config.jackpot.name} Results`, '/slots/jackpot']] : []),
     ['grid-outline', 'Jodi Chart', '/charts?t=jodi'],
-    ['calendar-outline', 'Panna Chart', '/charts?t=panna'],
+    ['calendar-outline', 'Panel Chart', '/charts?t=panna'],
     ['stats-chart-outline', 'Number Statistics', '/stats'],
     ['notifications-outline', 'Notifications', '/notifications'],
     ['settings-outline', 'Notification Settings', '/settings'],
@@ -61,7 +64,7 @@ function SideDrawer({ open, close }) {
         </LinearGradient>
         <ScrollView contentContainerStyle={{ paddingVertical: 8 }}>
           {items.map(([icon, label, href]) => (
-            <Pressable key={label} onPress={() => go(href)} style={({ pressed }) => [styles.item, pressed && { backgroundColor: C.amberSoft }]}>
+            <Pressable key={label} accessibilityRole="button" accessibilityLabel={label} onPress={() => go(href)} style={({ pressed }) => [styles.item, pressed && { backgroundColor: C.amberSoft }]}>
               <View style={styles.icon}><Ionicons name={icon} size={20} color={C.deep} /></View>
               <Txt w="medium" style={{ flex: 1 }}>{label}</Txt>
               <Ionicons name="chevron-forward" size={17} color="#C3BBB3" />
