@@ -554,6 +554,75 @@ test('Motor entries charge per covered Panna, report the load, settle once and r
   assert.equal((await play('entries', 'POST', nextEntry)).status, 201);
 });
 
+test('Jodi Bulk validates picks, debits once, and uses the published full result', async (t) => {
+  const { User } = await import('../src/models.js');
+  const { adminToken, userToken } = await import('../src/services.js');
+  const { addDays, dateKey } = await import('../src/results.js');
+  const date = addDays(dateKey(), 1);
+  const at = (time) => Date.parse(`${date}T${time}:00+05:30`);
+  t.mock.timers.enable({ apis: ['Date'], now: at('20:00') });
+  const user = await User.findOne({ phone: '9123456780' });
+  const token = userToken(user);
+  const admin = (path, method = 'GET', body) => call(`/api/admin/${path}`, { token: adminToken(), method, body });
+  const play = (path, method = 'GET', body) => call(`/api/play/${path}`, { token, method, body });
+  const market = await admin('markets', 'POST', { name: 'Jodi Bulk practice', openTime: '21:00', closeTime: '23:00', practice: true });
+  assert.equal(market.status, 201);
+  const marketId = market.body._id;
+  const { award } = (await play(`markets/${marketId}`)).body.games.jodi;
+  assert.equal((await admin(`practice/wallet/${user.id}`, 'POST', {
+    delta: 100, reason: 'Jodi Bulk fixture', requestId: 'jodi-bulk-fixture-grant',
+  })).status, 200);
+  const wallet = async () => (await play('wallet')).body;
+  const initial = await wallet();
+  const bulk = { marketId, date, game: 'jodi', half: 'both', points: 20, rate: award, values: ['42', '06', '00'], requestId: 'jodi-bulk-fixture-one' };
+  const place = (body) => play('entries', 'POST', body);
+  const bids = async () => (await play(`entries?marketId=${marketId}`)).body.rows;
+  const report = async () => (await admin(`practice/report?marketId=${marketId}&date=${date}`)).body;
+  const publish = (half, panna) => admin('results', 'PUT', { marketId, date, half, panna });
+  for (const invalid of [
+    { values: ['06', '06'] }, { values: ['6', '00'] }, { values: ['00', 6] },
+    { values: ['06'] }, { half: 'close' }, { game: 'ank' }, { points: 9 }, { value: '06' },
+  ]) assert.equal((await place({ ...bulk, ...invalid })).status, 400);
+  assert.equal((await place({
+    ...bulk, points: 10_000, values: Array.from({ length: 100 }, (_, index) => String(index).padStart(2, '0')),
+  })).status, 409);
+  assert.equal((await wallet()).balance, initial.balance);
+  assert.deepEqual(await bids(), []);
+
+  const [first, retry] = await Promise.all([place(bulk), place({ ...bulk, values: [...bulk.values].reverse() })]);
+  assert.equal(first.status, 201);
+  assert.deepEqual(first, retry);
+  assert.equal(first.body.cost, 60);
+  assert.equal((await wallet()).balance, initial.balance - 60);
+  assert.equal((await place({ ...bulk, values: ['06', '43'] })).status, 409);
+  const losing = await place({ ...bulk, values: ['12', '34'], points: 10, requestId: 'jodi-bulk-fixture-two' });
+  assert.equal(losing.status, 201);
+  assert.equal((await wallet()).balance, initial.balance - 80);
+  assert.deepEqual((await report()).rows.map((row) => [row._id.value, row.points]), [
+    ['00', 20], ['06', 20], ['42', 20], ['12', 10], ['34', 10],
+  ]);
+
+  t.mock.timers.setTime(at('21:00'));
+  assert.equal((await place({ ...bulk, requestId: 'jodi-bulk-fixture-late' })).status, 409);
+  assert.equal((await publish('open', '550')).status, 200);
+  assert.ok((await bids()).every((entry) => entry.status === 'pending'));
+  t.mock.timers.setTime(at('23:00'));
+  assert.equal((await publish('close', '123')).status, 200);
+  assert.equal((await publish('close', '123')).status, 200);
+  const entries = await bids();
+  const won = entries.find((entry) => entry._id === first.body.id);
+  assert.equal(won.status, 'won');
+  assert.equal(won.winningPick, '06');
+  assert.deepEqual(won.coverage, ['00', '06', '42']);
+  assert.equal(won.credited, 2 * award);
+  assert.equal(entries.find((entry) => entry._id === losing.body.id).status, 'lost');
+  assert.equal((await wallet()).balance, initial.balance - 80 + 2 * award);
+  assert.deepEqual((await report()).rows.filter((row) => row.credited).map((row) => [row._id.value, row.credited]), [['06', 2 * award]]);
+
+  assert.equal((await admin('practice/void', 'POST', { marketId, date, reason: 'Jodi Bulk fixture refund' })).status, 200);
+  assert.equal((await wallet()).balance, initial.balance);
+});
+
 test('UPI returns are reported automatically and verified deposits credit the correct wallet once', async (t) => {
   const { config } = await import('../src/config.js');
   const { User } = await import('../src/models.js');

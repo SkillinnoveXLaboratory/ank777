@@ -1,13 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { Btn, Field, Segmented, StateView, Txt } from './ui';
+import { Btn, Field, StateView, Txt } from './ui';
 import { useApi } from '../lib/format';
 import { C, S } from '../lib/theme';
 
 const tiles = [
   { game: 'ank', label: 'Single Ank', icon: 'dice-outline', background: ['#E5EFFF', '#F9FBFF'], ink: '#244987' },
   { game: 'jodi', label: 'Jodi Digit', icon: 'copy-outline', background: ['#EFE5FF', '#FCF9FF'], ink: '#6236A0' },
+  { game: 'jodi', mode: 'bulk', label: 'Jodi Bulk', icon: 'grid-outline' },
   { game: 'single', label: 'Single Panna', icon: 'diamond-outline', background: ['#E0F6FF', '#F7FCFF'], ink: '#075A75' },
   { game: 'double', label: 'Double Panna', icon: 'layers-outline', background: ['#E1F6F0', '#F9FFFD'], ink: '#176350' },
   { game: 'triple', label: 'Triple Panna', icon: 'albums-outline', background: ['#E6F2DE', '#F9FCF6'], ink: '#375D23' },
@@ -21,10 +22,10 @@ const digits = [...'0123456789'];
 export function PracticeGameGrid({ games, selected, onChange }) {
   return (
     <View style={styles.gameGrid}>
-      {tiles.filter(({ game }) => games[game]).map(({ game, label, icon }) => {
-        const active = selected === game || (game === 'half_open' && selected === 'half_close');
+      {tiles.filter(({ game }) => games[game]).map(({ game, mode, label, icon }) => {
+        const active = !mode && (selected === game || (game === 'half_open' && selected === 'half_close'));
         return (
-          <Pressable key={game} onPress={() => onChange(game)} accessibilityRole="button" accessibilityState={{ selected: active }}
+          <Pressable key={mode ? `${game}:${mode}` : game} onPress={() => onChange(game, mode)} accessibilityRole="button" accessibilityState={{ selected: active }}
             accessibilityLabel={label} style={({ pressed }) => [styles.gameTile, active && styles.gameTileActive, pressed && styles.pressed]}>
             <View style={styles.gameInterior}>
               <View style={styles.icon}>
@@ -40,56 +41,97 @@ export function PracticeGameGrid({ games, selected, onChange }) {
 }
 
 export function PracticeNumberPicker({ game, rule, value, onChange }) {
-  const [mode, setMode] = useState('custom');
-  const [input, setInput] = useState('');
-  const [filter, setFilter] = useState({ prefix: '', page: 1 });
-  const showPresets = mode === 'presets';
+  const [suggest, setSuggest] = useState(false);
+  const enter = (number) => {
+    onChange(number);
+    setSuggest(true);
+  };
   const toggleDigit = (digit) => {
     const next = value.includes(digit) ? value.replace(digit, '') : value + digit;
-    onChange([...new Set(next)].sort().join(''));
+    enter([...new Set(next)].sort().join(''));
   };
 
   return (
     <View style={styles.picker}>
-      <Segmented options={[[ 'custom', 'Enter number' ], [ 'presets', 'Browse numbers' ]]} value={mode}
-        onChange={setMode} />
-      {showPresets ? (
+      {!!rule.motor && (
         <>
-          {rule.digits > 1 && (
-            <>
-              <View style={styles.searchRow}>
-                <Field style={styles.searchInput} value={input} onChangeText={(text) => setInput(text.replace(/\D/g, ''))}
-                  keyboardType="number-pad" maxLength={rule.digits} placeholder="Starts with…" accessibilityLabel="Search by starting digits"
-                  onSubmitEditing={() => setFilter({ prefix: input, page: 1 })} />
-                <Btn title="Find" kind="outline" small onPress={() => setFilter({ prefix: input, page: 1 })} />
-              </View>
-              {!!filter.prefix && <Btn title="Clear search" small kind="soft" onPress={() => { setInput(''); setFilter({ prefix: '', page: 1 }); }} />}
-            </>
-          )}
-          <PresetPage key={`${filter.prefix}:${filter.page}`} game={game} filter={filter}
-            value={value} onChange={onChange} onPage={(page) => setFilter({ ...filter, page })} />
+          <Txt size={S.sm}>Tap digits to build your pool.</Txt>
+          <View style={styles.numberGrid}>
+            {digits.map((digit) => <NumberButton key={digit} value={digit} active={value.includes(digit)} onPress={() => toggleDigit(digit)} />)}
+          </View>
         </>
-      ) : (
-        <>
-          {!!rule.motor && (
-            <>
-              <Txt size={S.sm}>Tap digits to build your pool.</Txt>
-              <View style={styles.numberGrid}>
-                {digits.map((digit) => <NumberButton key={digit} value={digit} active={value.includes(digit)} onPress={() => toggleDigit(digit)} />)}
-              </View>
-            </>
-          )}
-          <Field value={value} onChangeText={(text) => onChange(text.replace(/\D/g, ''))}
-            keyboardType="number-pad" maxLength={rule.digits} placeholder={rule.motor ? 'Enter your digit pool' : 'Enter your number'}
-            accessibilityLabel={rule.motor ? 'Custom digit pool' : 'Custom number'} />
-        </>
+      )}
+      <Field value={value} onChangeText={(text) => enter(text.replace(/\D/g, ''))}
+        keyboardType="number-pad" maxLength={rule.digits} placeholder={rule.motor ? 'Enter your digit pool' : 'Enter your number'}
+        accessibilityLabel={rule.motor ? 'Custom digit pool' : 'Custom number'} />
+      {suggest && !!value && (
+        <NumberSuggestions key={value} game={game} prefix={value} onChange={(number) => {
+          onChange(number);
+          setSuggest(false);
+        }} />
       )}
     </View>
   );
 }
 
-function PresetPage({ game, filter, value, onChange, onPage }) {
-  const path = `/play/games/${game}/numbers?prefix=${filter.prefix}&page=${filter.page}`;
+export function JodiBulkPicker({ values, onChange }) {
+  const [input, setInput] = useState('');
+  const [inputError, setInputError] = useState('');
+  const prefix = /^\d{1,2}$/.test(input.trim()) ? input.trim() : '';
+  const add = (numbers) => onChange([...new Set([...values, ...numbers])].sort());
+  const toggle = (number) => {
+    if (values.includes(number)) onChange(values.filter((value) => value !== number));
+    else add([number]);
+    if (prefix) setInput('');
+    setInputError('');
+  };
+  const addCustom = () => {
+    const numbers = input.trim().split(/[\s,]+/);
+    if (!numbers.every((number) => /^\d{2}$/.test(number))) {
+      setInputError('Enter two digits per Jodi. Separate numbers with spaces or commas.');
+      return;
+    }
+    add(numbers);
+    setInput('');
+    setInputError('');
+  };
+  return (
+    <View style={styles.picker}>
+      <View style={styles.searchRow}>
+        <Field style={styles.searchInput} value={input} onChangeText={(next) => { setInput(next); setInputError(''); }}
+          maxLength={600} placeholder="e.g. 00, 05, 42" accessibilityLabel="Custom Jodi numbers"
+          onSubmitEditing={addCustom} />
+        <Btn title="Add" kind="outline" small onPress={addCustom} disabled={!input.trim()} />
+      </View>
+      {!!inputError && <Txt size={S.sm} color={C.red}>{inputError}</Txt>}
+      <NumberSuggestions key={prefix} game="jodi" prefix={prefix} values={values} onChange={toggle} onSelectPage={add} />
+      <View style={styles.pages}>
+        <Txt size={S.sm} w="semibold">{values.length} selected</Txt>
+        {!!values.length && <Btn title="Clear selection" small kind="soft" onPress={() => onChange([])} />}
+      </View>
+      {!!values.length && <Txt size={S.sm}>{values.join(' · ')}</Txt>}
+    </View>
+  );
+}
+
+function NumberSuggestions({ game, prefix, values, onChange, onSelectPage }) {
+  const [page, setPage] = useState(1);
+  const [ready, setReady] = useState(!prefix);
+  useEffect(() => {
+    if (!prefix) return;
+    const timer = setTimeout(() => setReady(true), 180);
+    return () => clearTimeout(timer);
+  }, [prefix]);
+  if (!ready) return null;
+
+  return (
+    <PresetPage key={page} game={game} prefix={prefix} page={page} values={values}
+      onChange={onChange} onPage={setPage} onSelectPage={onSelectPage} />
+  );
+}
+
+function PresetPage({ game, prefix, page, values, onChange, onPage, onSelectPage }) {
+  const path = `/play/games/${game}/numbers?prefix=${prefix}&page=${page}`;
   const { data, loading, error, reload } = useApi(path, { pollMs: 15_000 });
   return (
     <>
@@ -99,10 +141,14 @@ function PresetPage({ game, filter, value, onChange, onPage }) {
           {data.numbers.length ? (
             <View style={styles.numberGrid}>
               {data.numbers.map((number) => (
-                <NumberButton key={number} value={number} active={value === number} onPress={() => onChange(number)} />
+                <NumberButton key={number} value={number} active={!!values?.includes(number)} onPress={() => onChange(number)} />
               ))}
             </View>
-          ) : <Txt size={S.sm} color={C.sub}>No presets found. Try a different search or enter a custom number.</Txt>}
+          ) : <Txt size={S.sm} color={C.sub}>No matching presets.</Txt>}
+          {!!(onSelectPage && data.numbers.length) && (
+            <Btn title="Select this page" kind="soft" small disabled={data.numbers.every((number) => values.includes(number))}
+              onPress={() => onSelectPage(data.numbers)} />
+          )}
           {data.pages > 1 && (
             <View style={styles.pages}>
               <Btn title="Back" kind="outline" small disabled={data.page <= 1} onPress={() => onPage(data.page - 1)} />

@@ -62,6 +62,10 @@ Pending orders remain reviewable after checkout is switched off.
    builds all Double Pannas from a pool of 2–10 distinct digits. Each generated
    Panna uses the entered amount. One match credits the corresponding Single or Double Panna
    award. The app previews all coverage and cost before confirmation.
+   Jodi Bulk accepts 2–100 different pairs and charges the same points per pair
+   in one entry. It closes at the Open cutoff and settles after the full Jodi is
+   published. My Bids shows the selected pairs and the winner. Live Guessing
+   counts each pair under Jodi with its own point total.
    In Games, select a game and add, edit, or delete number presets. Both Half Sangam
    formats have their own lists. The app can browse and filter each list or enter a
    valid custom number. Removing a preset hides it from the selector.

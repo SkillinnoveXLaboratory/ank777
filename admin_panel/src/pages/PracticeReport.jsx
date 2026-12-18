@@ -126,11 +126,11 @@ function RoundReport({ marketId, date }) {
                 <tr key={entry._id}>
                   <td><b>{entry.player?.name || 'Player'}</b><br /><span className="muted">{entry.player?.phone || entry.userId}</span></td>
                   <td>
-                    <span className="mono">{entry.value}</span>
+                    {entry.game === 'jodi' && entry.coverage?.length ? <span>Jodi Bulk</span> : <span className="mono">{entry.value}</span>}
                     {!!entry.coverage?.length && <details>
-                      <summary>{entry.coverage.length} Pannas</summary>
+                      <summary>{entry.coverage.length} {entry.game === 'jodi' ? 'Jodis' : 'Pannas'}</summary>
                       <div>{entry.coverage.join(', ')}</div>
-                      {entry.status === 'won' && <div>Winning Panna {entry.winningPick}</div>}
+                      {entry.status === 'won' && <div>Winning {entry.game === 'jodi' ? 'Jodi' : 'Panna'} {entry.winningPick}</div>}
                     </details>}
                   </td>
                   <td>{entry.cost}</td><td><Badge>{entry.status}</Badge></td><td>{formatScheduleIST(entry.createdAt)}</td>

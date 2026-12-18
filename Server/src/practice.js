@@ -127,16 +127,27 @@ export async function offer(market, now = new Date(), session = null) {
 }
 
 export async function placeEntry(userId, body) {
-  const { marketId, requestId, date, game, half, points = cost, rate } = body;
+  const { marketId, requestId, date, game, half, points = cost, rate, values } = body;
   if (!Number.isSafeInteger(points) || points < cost || points > maxEntryPoints) {
     throw httpError(400, `Enter a whole number between ${cost} and ${maxEntryPoints} points.`);
   }
-  if (!validId(marketId) || !validRequest(requestId) || !validDate(date) || !validPick(game, half, body.value)) {
+  if (!validId(marketId) || !validRequest(requestId) || !validDate(date)) {
+    throw httpError(400, 'Invalid market, session or selection.');
+  }
+  let bulkJodis;
+  if (values !== undefined) {
+    if (game !== 'jodi' || body.value !== undefined || !Array.isArray(values)
+      || values.length < 2 || values.length > 100 || new Set(values).size !== values.length
+      || !values.every((number) => validPick(game, half, number))) {
+      throw httpError(400, 'Select 2 to 100 different two-digit Jodis for the full result.');
+    }
+    bulkJodis = [...values].sort();
+  } else if (!validPick(game, half, body.value)) {
     throw httpError(400, 'Invalid market, session or selection.');
   }
   const rule = games[game];
-  const value = rule.motor ? sortMotorDigits(body.value) : body.value;
-  const coverage = rule.motor ? motorCoverage(game, value) : undefined;
+  const value = rule.motor ? sortMotorDigits(body.value) : bulkJodis?.join(', ') ?? body.value;
+  const coverage = rule.motor ? motorCoverage(game, value) : bulkJodis;
   const totalCost = points * (coverage?.length ?? 1);
   return withMarket(marketId, async (market, session) => {
     const existing = await Entry.findOne({ userId, requestId }).session(session);
@@ -197,7 +208,7 @@ export async function settleRound(roundId, now = new Date()) {
         await Notification.create([{
           userId: entry.userId, entryId: entry._id, marketId: entry.marketId, type: 'practice',
           title: 'Congratulations! Your entry passed',
-          body: `${entry.marketName} · ${games[entry.game].label} · ${published}. You won ${entry.award.toLocaleString('en-IN')} demo points.`,
+          body: `${entry.marketName} · ${entry.game === 'jodi' && entry.coverage ? 'Jodi Bulk' : games[entry.game].label} · ${published}. You won ${entry.award.toLocaleString('en-IN')} demo points.`,
           createdBy: 'system',
         }], { session });
       }

@@ -64,11 +64,15 @@ function BidList({ marketId, tab }) {
       renderItem={({ item }) => {
         const [fg, bg] = tones[item.status] ?? tones.pending;
         const label = filters.find(([key]) => key === item.status)?.[1] ?? 'Pending';
+        const jodiBulk = item.game === 'jodi' && !!item.coverage?.length;
         return <View style={styles.bid}>
           <View style={styles.top}><Txt w="bold" style={{ flex: 1 }}>{item.marketName}</Txt><Pill label={label} fg={fg} bg={bg} /></View>
-          <Txt size={S.sm}>{games[item.game] ?? item.game} · {sessions[item.half]} · {item.value}</Txt>
+          <Txt size={S.sm}>{jodiBulk ? 'Jodi Bulk' : games[item.game] ?? item.game} · {sessions[item.half]} · {jodiBulk ? `${item.coverage.length} Jodis` : item.value}</Txt>
+          {jodiBulk && <Txt size={S.sm}>{item.coverage.join(' · ')}</Txt>}
           <Txt size={S.xs} color={C.sub}>{fmtLong(item.date)} · {item.cost.toLocaleString()} pts entered</Txt>
-          {item.status === 'won' && <Txt w="semibold" size={S.sm} color={C.green}>Won {item.credited.toLocaleString()} demo pts</Txt>}
+          {item.status === 'won' && <Txt w="semibold" size={S.sm} color={C.green}>
+            {jodiBulk ? `Jodi ${item.winningPick} passed · ` : ''}Won {item.credited.toLocaleString()} demo pts
+          </Txt>}
         </View>;
       }}
     />
