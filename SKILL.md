@@ -37,6 +37,42 @@ points while the order is being reviewed. If the bank deposit is missing, mark i
 as No deposit found. Reopen the order if a matching deposit arrives later.
 Pending orders remain reviewable after checkout is switched off.
 
+## Bulk games and Odd Even
+
+The market dashboard pairs regular games with their bulk modes. Bulk boards show
+the session and points per pick above the number grid, with a running pick count,
+total points and Submit at the bottom.
+
+| Bulk game | Valid picks | Settlement |
+| --- | --- | --- |
+| Single Ank Bulk | 2–10 distinct digits from 0 through 9 | Matches the chosen session’s Ank |
+| Jodi Bulk | 2–100 distinct pairs from 00 through 99 | Matches the full result after Close. Entries stop at Open |
+| Single Panna Bulk | 2–120 distinct Pannas with three different digits | Exact Panna in the chosen session |
+| Double Panna Bulk | 2–90 distinct Pannas with exactly one repeated digit | Exact Panna in the chosen session |
+| Triple Panna Bulk | 2–10 distinct Pannas with three equal digits, including 000 | Exact Panna in the chosen session |
+
+Pannas follow the established order with zero last. Players can select several
+presets, filter by typing or paste a list. Each selected number uses the entered
+demo points and the base game’s saved award rate. The server debits the total in
+one transaction, credits only the matching pick and refunds the entire entry if
+its round is voided. My Bids shows the picked numbers and Live Guessing reports
+points for each number.
+
+Odd Even uses the selected session’s Ank. Zero counts as even. Its default
+award is 19 demo points per 10 entered and Admin → Games can change the rate.
+SP Motor and DP Motor continue generating Pannas from the selected digit pool.
+
+Sources for [bulk and session rules](https://samarthgamesofficial.com/game-rules),
+[Panna and Motor rules](https://sattamatkachart.live/matka-bet-types), and
+[Odd Even settlement](https://samarthgamesofficial.com/game-rates).
+
+- [x] Verify bulk input, cutoff rules, one-time debits, matching-pick credits,
+  Odd Even settlement, reporting and round refunds in the isolated server suite.
+- [x] Verify the two-column game dashboard, all five bulk submissions, session
+  changes, running totals, My Bids and Odd Even in a mobile-width browser.
+- [x] Run app lint, TypeScript parsing, Android and web bundle exports, and the
+  admin production build.
+
 ## Simulated points and admin workflow
 
 1. New wallets start at zero. In Practice Wallet, players can add free demo points
@@ -62,13 +98,9 @@ Pending orders remain reviewable after checkout is switched off.
    builds all Double Pannas from a pool of 2–10 distinct digits. Each generated
    Panna uses the entered amount. One match credits the corresponding Single or Double Panna
    award. The app previews all coverage and cost before confirmation.
-   Jodi Bulk accepts 2–100 different pairs and charges the same points per pair
-   in one entry. It closes at the Open cutoff and settles after the full Jodi is
-   published. My Bids shows the selected pairs and the winner. Live Guessing
-   counts each pair under Jodi with its own point total.
    In Games, select a game and add, edit, or delete number presets. Both Half Sangam
-   formats have their own lists. The app can browse and filter each list or enter a
-   valid custom number. Removing a preset hides it from the selector.
+   formats have their own lists. Numeric games suggest matching presets as players
+   type and accept valid custom numbers. Removing a preset hides it from the selector.
    Each market round accepts up to 200 entries so the entire round can be voided
    and refunded in one transaction.
    Starline and Jackpot retain their result displays.

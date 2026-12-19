@@ -623,6 +623,82 @@ test('Jodi Bulk validates picks, debits once, and uses the published full result
   assert.equal((await wallet()).balance, initial.balance);
 });
 
+test('digit and Panna bulk entries settle by session and Odd Even counts zero as even', async (t) => {
+  const { User } = await import('../src/models.js');
+  const { adminToken, userToken } = await import('../src/services.js');
+  const { addDays, dateKey } = await import('../src/results.js');
+  const date = addDays(dateKey(), 1);
+  const at = (time) => Date.parse(`${date}T${time}:00+05:30`);
+  t.mock.timers.enable({ apis: ['Date'], now: at('20:00') });
+  const user = await User.findOne({ phone: '9123456780' });
+  const token = userToken(user);
+  const admin = (path, method = 'GET', body) => call(`/api/admin/${path}`, { token: adminToken(), method, body });
+  const play = (path, method = 'GET', body) => call(`/api/play/${path}`, { token, method, body });
+  const market = await admin('markets', 'POST', { name: 'Bulk session fixture', openTime: '21:00', closeTime: '23:00', practice: true });
+  assert.equal(market.status, 201);
+  const marketId = market.body._id;
+  const { games } = (await play(`markets/${marketId}`)).body;
+  assert.deepEqual(['ank', 'jodi', 'single', 'double', 'triple'].map((game) => games[game].bulkLimit), [10, 100, 120, 90, 10]);
+  assert.equal(games.odd_even.award, 19);
+  assert.deepEqual((await play('games/odd_even/numbers')).body.numbers, ['Odd', 'Even']);
+  assert.equal((await admin('practice/games/odd_even/numbers/Even', 'DELETE')).status, 400);
+  assert.equal((await admin(`practice/wallet/${user.id}`, 'POST', {
+    delta: 160, reason: 'Bulk session fixture', requestId: 'bulk-session-fixture-grant',
+  })).status, 200);
+  const wallet = async () => (await play('wallet')).body.balance;
+  const initial = await wallet();
+  const place = (options) => play('entries', 'POST', { marketId, date, points: 20, ...options });
+  const entry = (game, half, values) => ({ game, half, values, requestId: `bulk-session-fixture-${game}` });
+  const bets = async () => (await play(`entries?marketId=${marketId}`)).body.rows;
+  const report = async () => (await admin(`practice/report?marketId=${marketId}&date=${date}`)).body;
+  const publish = (half, panna) => admin('results', 'PUT', { marketId, date, half, panna });
+  const digit = entry('ank', 'open', ['6', '0']);
+  const single = entry('single', 'open', ['123', '124']);
+  const double = entry('double', 'close', ['112', '550']);
+  const triple = entry('triple', 'close', ['000', '111']);
+  for (const invalid of [
+    { ...digit, half: 'both' }, { ...digit, values: ['0', '0'] }, { ...digit, values: '0,6' },
+    { ...single, values: ['112', '124'] }, { ...double, values: ['112', '111'] },
+    { ...triple, values: ['000', '112'] }, entry('odd_even', 'close', ['Even', 'Odd']),
+    { game: 'odd_even', half: 'open', value: '0', requestId: 'odd-even-invalid-fixture' },
+  ]) assert.equal((await place(invalid)).status, 400);
+  assert.equal(await wallet(), initial);
+
+  for (const body of [digit, single, double]) {
+    const response = await place(body);
+    assert.equal(response.status, 201);
+    assert.equal(response.body.cost, 40);
+  }
+  assert.equal((await place({ ...digit, values: ['0', '6'] })).body.cost, 40);
+  const parity = { game: 'odd_even', half: 'close', value: 'Even', requestId: 'odd-even-close-fixture' };
+  assert.equal((await place(parity)).status, 201);
+  assert.equal((await admin('practice/games/odd_even/rate', 'PUT', { award: 18 })).status, 200);
+  assert.equal(await wallet(), initial - 140);
+
+  t.mock.timers.setTime(at('21:00'));
+  assert.equal((await place({ ...digit, requestId: 'bulk-late-open-fixture' })).status, 409);
+  assert.equal((await place(triple)).status, 201);
+  assert.equal((await publish('open', '123')).status, 200);
+  const openResults = await bets();
+  assert.equal(openResults.find((row) => row.game === 'ank').winningPick, '6');
+  assert.equal(openResults.find((row) => row.game === 'single').winningPick, '123');
+  assert.ok(openResults.filter((row) => row.half === 'close').every((row) => row.status === 'pending'));
+  assert.ok((await report()).rows.every((row) => row.points === 20));
+
+  t.mock.timers.setTime(at('23:00'));
+  assert.equal((await place({ ...triple, requestId: 'bulk-late-close-fixture' })).status, 409);
+  assert.equal((await publish('close', '000')).status, 200);
+  const complete = Object.fromEntries((await bets()).map((row) => [row.game, row]));
+  assert.equal(complete.triple.winningPick, '000');
+  assert.equal(complete.double.status, 'lost');
+  assert.equal(complete.odd_even.status, 'won');
+  assert.equal(complete.odd_even.credited, 38);
+  assert.equal((await report()).winners['odd_even:close'], 'Even');
+  assert.equal(await wallet(), initial - 180 + 2 * (games.ank.award + games.single.award + games.triple.award + games.odd_even.award));
+  assert.equal((await admin('practice/void', 'POST', { marketId, date, reason: 'Bulk session fixture refund' })).status, 200);
+  assert.equal(await wallet(), initial);
+});
+
 test('UPI returns are reported automatically and verified deposits credit the correct wallet once', async (t) => {
   const { config } = await import('../src/config.js');
   const { User } = await import('../src/models.js');

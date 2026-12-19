@@ -134,20 +134,20 @@ export async function placeEntry(userId, body) {
   if (!validId(marketId) || !validRequest(requestId) || !validDate(date)) {
     throw httpError(400, 'Invalid market, session or selection.');
   }
-  let bulkJodis;
+  const rule = typeof game === 'string' && Object.hasOwn(games, game) ? games[game] : undefined;
+  let bulkPicks;
   if (values !== undefined) {
-    if (game !== 'jodi' || body.value !== undefined || !Array.isArray(values)
-      || values.length < 2 || values.length > 100 || new Set(values).size !== values.length
+    if (!rule?.bulkLimit || body.value !== undefined || !Array.isArray(values)
+      || values.length < 2 || values.length > rule.bulkLimit || new Set(values).size !== values.length
       || !values.every((number) => validPick(game, half, number))) {
-      throw httpError(400, 'Select 2 to 100 different two-digit Jodis for the full result.');
+      throw httpError(400, 'Select at least two different numbers valid for this bulk game and session.');
     }
-    bulkJodis = [...values].sort();
+    bulkPicks = [...values].sort();
   } else if (!validPick(game, half, body.value)) {
     throw httpError(400, 'Invalid market, session or selection.');
   }
-  const rule = games[game];
-  const value = rule.motor ? sortMotorDigits(body.value) : bulkJodis?.join(', ') ?? body.value;
-  const coverage = rule.motor ? motorCoverage(game, value) : bulkJodis;
+  const value = rule.motor ? sortMotorDigits(body.value) : bulkPicks?.join(', ') ?? body.value;
+  const coverage = rule.motor ? motorCoverage(game, value) : bulkPicks;
   const totalCost = points * (coverage?.length ?? 1);
   return withMarket(marketId, async (market, session) => {
     const existing = await Entry.findOne({ userId, requestId }).session(session);
@@ -203,12 +203,14 @@ export async function settleRound(roundId, now = new Date()) {
       entry.status = won ? 'won' : 'lost';
       if (won) {
         if (entry.coverage) entry.winningPick = published;
+        const rule = games[entry.game];
+        const gameLabel = rule.bulkLimit && entry.coverage ? `${rule.label} Bulk` : rule.label;
         entry.credited = entry.award;
         await changePoints(entry.userId, entry.award, { kind: 'win', entryId: entry._id, reason: entry.marketName }, session);
         await Notification.create([{
           userId: entry.userId, entryId: entry._id, marketId: entry.marketId, type: 'practice',
           title: 'Congratulations! Your entry passed',
-          body: `${entry.marketName} · ${entry.game === 'jodi' && entry.coverage ? 'Jodi Bulk' : games[entry.game].label} · ${published}. You won ${entry.award.toLocaleString('en-IN')} demo points.`,
+          body: `${entry.marketName} · ${gameLabel} · ${published}. You won ${entry.award.toLocaleString('en-IN')} demo points.`,
           createdBy: 'system',
         }], { session });
       }

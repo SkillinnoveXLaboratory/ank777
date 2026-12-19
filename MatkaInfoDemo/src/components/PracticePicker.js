@@ -5,37 +5,47 @@ import { Btn, Field, StateView, Txt } from './ui';
 import { useApi } from '../lib/format';
 import { C, S } from '../lib/theme';
 
-const tiles = [
-  { game: 'ank', label: 'Single Ank', icon: 'dice-outline', background: ['#E5EFFF', '#F9FBFF'], ink: '#244987' },
-  { game: 'jodi', label: 'Jodi Digit', icon: 'copy-outline', background: ['#EFE5FF', '#FCF9FF'], ink: '#6236A0' },
-  { game: 'jodi', mode: 'bulk', label: 'Jodi Bulk', icon: 'grid-outline' },
-  { game: 'single', label: 'Single Panna', icon: 'diamond-outline', background: ['#E0F6FF', '#F7FCFF'], ink: '#075A75' },
-  { game: 'double', label: 'Double Panna', icon: 'layers-outline', background: ['#E1F6F0', '#F9FFFD'], ink: '#176350' },
-  { game: 'triple', label: 'Triple Panna', icon: 'albums-outline', background: ['#E6F2DE', '#F9FCF6'], ink: '#375D23' },
-  { game: 'sp_motor', label: 'SP Motor', icon: 'settings-outline', background: ['#FFF0D3', '#FFFBF4'], ink: '#81470A' },
-  { game: 'dp_motor', label: 'DP Motor', icon: 'construct-outline', background: ['#FFE5DE', '#FFF9F5'], ink: '#913B29' },
-  { game: 'half_open', label: 'Half Sangam', icon: 'heart-half-outline', background: ['#FFE5F1', '#FFF9FC'], ink: '#8C345E' },
-  { game: 'full', label: 'Full Sangam', icon: 'heart-outline', background: ['#FFE7E9', '#FFFAFA'], ink: '#9B3445' },
+const gameRows = [
+  [{ game: 'ank', label: 'Single Ank', icon: 'dice-outline', bulk: 'Single Ank Bulk' }],
+  [{ game: 'single', label: 'Single Panna', icon: 'diamond-outline', bulk: 'Single Panna Bulk' }],
+  [{ game: 'double', label: 'Double Panna', icon: 'layers-outline', bulk: 'Double Panna Bulk' }],
+  [{ game: 'triple', label: 'Triple Panna', icon: 'albums-outline', bulk: 'Triple Panna Bulk' }],
+  [{ game: 'jodi', label: 'Jodi Digit', icon: 'copy-outline', bulk: 'Jodi Bulk' }],
+  [
+    { game: 'sp_motor', label: 'SP Motor', icon: 'settings-outline' },
+    { game: 'dp_motor', label: 'DP Motor', icon: 'construct-outline' },
+  ],
+  [{ game: 'odd_even', label: 'Odd Even', icon: 'swap-horizontal-outline' }],
+  [
+    { game: 'half_open', label: 'Half Sangam', icon: 'heart-half-outline' },
+    { game: 'full', label: 'Full Sangam', icon: 'heart-outline' },
+  ],
 ];
 const digits = [...'0123456789'];
 
 export function PracticeGameGrid({ games, selected, onChange }) {
+  const rows = gameRows.map((row) => row.filter(({ game }) => games[game]).flatMap((tile) => tile.bulk
+    ? [tile, { ...tile, label: tile.bulk, mode: 'bulk', disabled: !games[tile.game].bulkLimit }]
+    : [tile]));
+  const awaitingServer = rows.some((row) => row.some((tile) => tile.disabled));
   return (
     <View style={styles.gameGrid}>
-      {tiles.filter(({ game }) => games[game]).map(({ game, mode, label, icon }) => {
-        const active = !mode && (selected === game || (game === 'half_open' && selected === 'half_close'));
-        return (
-          <Pressable key={mode ? `${game}:${mode}` : game} onPress={() => onChange(game, mode)} accessibilityRole="button" accessibilityState={{ selected: active }}
-            accessibilityLabel={label} style={({ pressed }) => [styles.gameTile, active && styles.gameTileActive, pressed && styles.pressed]}>
-            <View style={styles.gameInterior}>
-              <View style={styles.icon}>
-                <Ionicons name={icon} size={22} color={C.deep} />
-              </View>
-              <Txt w={active ? 'bold' : 'semibold'} size={S.sm} color={C.ink} style={styles.gameLabel}>{label}</Txt>
-            </View>
-          </Pressable>
-        );
-      })}
+      {awaitingServer && <Txt size={S.xs} color={C.sub}>Some bulk games need the latest server update.</Txt>}
+      {rows.filter((row) => row.length).map((row) => (
+        <View key={row[0].game} style={styles.gameRow}>
+          {row.map(({ game, mode, label, icon, disabled }) => {
+            const active = !mode && (selected === game || (game === 'half_open' && selected === 'half_close'));
+            return (
+              <Pressable key={mode ? `${game}:${mode}` : game} onPress={() => onChange(game, mode)} disabled={disabled}
+                accessibilityRole="button" accessibilityState={{ selected: active, disabled }} accessibilityLabel={label}
+                style={({ pressed }) => [styles.gameTile, mode && styles.bulkTile, active && styles.gameTileActive, (pressed || disabled) && styles.pressed]}>
+                <View style={styles.icon}><Ionicons name={icon} size={22} color={C.ink} /></View>
+                <Txt w={active ? 'bold' : 'semibold'} size={S.xs} style={styles.gameLabel}>{label}</Txt>
+              </Pressable>
+            );
+          })}
+        </View>
+      ))}
     </View>
   );
 }
@@ -50,6 +60,14 @@ export function PracticeNumberPicker({ game, rule, value, onChange }) {
     const next = value.includes(digit) ? value.replace(digit, '') : value + digit;
     enter([...new Set(next)].sort().join(''));
   };
+
+  if (rule.choices) {
+    return (
+      <View style={styles.numberGrid}>
+        {rule.choices.map((choice) => <NumberButton key={choice} value={choice} active={value === choice} onPress={() => onChange(choice)} />)}
+      </View>
+    );
+  }
 
   return (
     <View style={styles.picker}>
@@ -74,21 +92,22 @@ export function PracticeNumberPicker({ game, rule, value, onChange }) {
   );
 }
 
-export function JodiBulkPicker({ values, onChange }) {
+export function BulkNumberPicker({ game, rule, values, onChange, isValid }) {
   const [input, setInput] = useState('');
   const [inputError, setInputError] = useState('');
-  const prefix = /^\d{1,2}$/.test(input.trim()) ? input.trim() : '';
+  const [showSelected, setShowSelected] = useState(false);
+  const trimmed = input.trim();
+  const prefix = /^\d+$/.test(trimmed) && trimmed.length <= rule.digits ? trimmed : '';
   const add = (numbers) => onChange([...new Set([...values, ...numbers])].sort());
   const toggle = (number) => {
     if (values.includes(number)) onChange(values.filter((value) => value !== number));
     else add([number]);
-    if (prefix) setInput('');
     setInputError('');
   };
   const addCustom = () => {
-    const numbers = input.trim().split(/[\s,]+/);
-    if (!numbers.every((number) => /^\d{2}$/.test(number))) {
-      setInputError('Enter two digits per Jodi. Separate numbers with spaces or commas.');
+    const numbers = trimmed.split(/[\s,]+/);
+    if (!numbers.every(isValid)) {
+      setInputError(`Enter valid ${rule.label} numbers separated by spaces or commas.`);
       return;
     }
     add(numbers);
@@ -99,17 +118,19 @@ export function JodiBulkPicker({ values, onChange }) {
     <View style={styles.picker}>
       <View style={styles.searchRow}>
         <Field style={styles.searchInput} value={input} onChangeText={(next) => { setInput(next); setInputError(''); }}
-          maxLength={600} placeholder="e.g. 00, 05, 42" accessibilityLabel="Custom Jodi numbers"
+          maxLength={rule.bulkLimit * (rule.digits + 2)} placeholder="Find or paste numbers" accessibilityLabel="Bulk numbers"
           onSubmitEditing={addCustom} />
-        <Btn title="Add" kind="outline" small onPress={addCustom} disabled={!input.trim()} />
+        <Btn title="Add" kind="outline" small onPress={addCustom} disabled={!trimmed} />
       </View>
       {!!inputError && <Txt size={S.sm} color={C.red}>{inputError}</Txt>}
-      <NumberSuggestions key={prefix} game="jodi" prefix={prefix} values={values} onChange={toggle} onSelectPage={add} />
-      <View style={styles.pages}>
-        <Txt size={S.sm} w="semibold">{values.length} selected</Txt>
-        {!!values.length && <Btn title="Clear selection" small kind="soft" onPress={() => onChange([])} />}
-      </View>
-      {!!values.length && <Txt size={S.sm}>{values.join(' · ')}</Txt>}
+      <NumberSuggestions key={prefix} game={game} prefix={prefix} values={values} onChange={toggle} onSelectPage={add} />
+      {!!values.length && (
+        <View style={styles.pages}>
+          <Btn title={showSelected ? 'Hide picks' : 'Review picks'} small kind="outline" onPress={() => setShowSelected(!showSelected)} />
+          <Btn title="Clear picks" small kind="soft" onPress={() => onChange([])} />
+        </View>
+      )}
+      {showSelected && !!values.length && <Txt size={S.sm}>{values.join(' · ')}</Txt>}
     </View>
   );
 }
@@ -139,9 +160,9 @@ function PresetPage({ game, prefix, page, values, onChange, onPage, onSelectPage
       {data && (
         <>
           {data.numbers.length ? (
-            <View style={styles.numberGrid}>
+            <View style={[styles.numberGrid, values && styles.bulkGrid]}>
               {data.numbers.map((number) => (
-                <NumberButton key={number} value={number} active={!!values?.includes(number)} onPress={() => onChange(number)} />
+                <NumberButton key={number} value={number} active={!!values?.includes(number)} wide={!!values} onPress={() => onChange(number)} />
               ))}
             </View>
           ) : <Txt size={S.sm} color={C.sub}>No matching presets.</Txt>}
@@ -162,29 +183,33 @@ function PresetPage({ game, prefix, page, values, onChange, onPage, onSelectPage
   );
 }
 
-function NumberButton({ value, active, onPress }) {
+function NumberButton({ value, active, wide, onPress }) {
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: active }}
-      style={({ pressed }) => [styles.number, active && styles.numberActive, pressed && styles.pressed]}>
+      style={({ pressed }) => [styles.number, wide && styles.bulkNumber, active && styles.numberActive, pressed && styles.pressed]}>
       <Txt w={active ? 'bold' : 'semibold'} size={S.sm}>{value}</Txt>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  gameGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8 },
-  gameTile: { width: '49%', minHeight: 84, borderRadius: 10, borderWidth: 1, borderColor: C.line, backgroundColor: '#fff' },
+  gameGrid: { gap: 9 },
+  gameRow: { flexDirection: 'row', gap: 9 },
+  gameTile: { flex: 1, minHeight: 79, borderRadius: 12, borderWidth: 1, borderColor: 'transparent',
+    backgroundColor: C.card, padding: 8, gap: 5, alignItems: 'center', justifyContent: 'center' },
+  bulkTile: { backgroundColor: C.amberSoft },
   gameTileActive: { borderColor: C.orange },
-  gameInterior: { flex: 1, gap: 8, padding: 10, alignItems: 'center', justifyContent: 'center' },
-  icon: { width: 37, height: 37, borderRadius: 10, backgroundColor: C.amberSoft, alignItems: 'center', justifyContent: 'center' },
+  icon: { width: 36, height: 36, borderRadius: 8, backgroundColor: C.gold, alignItems: 'center', justifyContent: 'center' },
   gameLabel: { textAlign: 'center' },
   pressed: { opacity: 0.75 },
   picker: { gap: 9 },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   searchInput: { flex: 1 },
   numberGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  bulkGrid: { justifyContent: 'center' },
   number: { minWidth: 42, minHeight: 44, paddingHorizontal: 9, borderRadius: 12, borderWidth: 1,
     borderColor: C.line, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center' },
+  bulkNumber: { width: '31%', borderRadius: 8 },
   numberActive: { borderColor: C.deep, backgroundColor: C.amberSoft },
   pages: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
 });

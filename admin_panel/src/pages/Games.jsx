@@ -20,7 +20,7 @@ export default function Games() {
             </Field>
           </Card>
           <GameRate key={`rate:${game}`} game={game} rule={games.data[game]} onSaved={games.reload} />
-          <GameNumbers key={game} game={game} rule={games.data[game]} />
+          {!games.data[game].choices && <GameNumbers key={game} game={game} rule={games.data[game]} />}
         </>
       )}
     </Page>

@@ -5,7 +5,7 @@ import { Badge, Card, Empty, Field, Loading, Page, useAction, useLoad } from '..
 
 const names = {
   ank: 'Single Ank', jodi: 'Jodi', single: 'Single Panna', double: 'Double Panna', triple: 'Triple Panna',
-  sp_motor: 'SP Motor', dp_motor: 'DP Motor',
+  sp_motor: 'SP Motor', dp_motor: 'DP Motor', odd_even: 'Odd Even',
   half_open: 'Half Sangam · Open Ank', half_close: 'Half Sangam · Close Ank', full: 'Full Sangam',
 };
 const halves = { open: 'Open', close: 'Close', both: 'Open + Close' };
@@ -122,20 +122,24 @@ function RoundReport({ marketId, date }) {
             <div className="report-scroll">
             <table className="table">
               <thead><tr><th>Player</th><th>Number</th><th>Points</th><th>Status</th><th>Entered at</th></tr></thead>
-              <tbody>{entries.map((entry) => (
+              <tbody>{entries.map((entry) => {
+                const covered = !!entry.coverage?.length;
+                const bulk = covered && !['sp_motor', 'dp_motor'].includes(entry.game);
+                return (
                 <tr key={entry._id}>
                   <td><b>{entry.player?.name || 'Player'}</b><br /><span className="muted">{entry.player?.phone || entry.userId}</span></td>
                   <td>
-                    {entry.game === 'jodi' && entry.coverage?.length ? <span>Jodi Bulk</span> : <span className="mono">{entry.value}</span>}
-                    {!!entry.coverage?.length && <details>
-                      <summary>{entry.coverage.length} {entry.game === 'jodi' ? 'Jodis' : 'Pannas'}</summary>
+                    {bulk ? <span>{names[entry.game] || entry.game} Bulk</span> : <span className="mono">{entry.value}</span>}
+                    {covered && <details>
+                      <summary>{entry.coverage.length} {bulk ? 'picks' : 'Pannas'}</summary>
                       <div>{entry.coverage.join(', ')}</div>
-                      {entry.status === 'won' && <div>Winning {entry.game === 'jodi' ? 'Jodi' : 'Panna'} {entry.winningPick}</div>}
+                      {entry.status === 'won' && <div>Winning pick {entry.winningPick}</div>}
                     </details>}
                   </td>
                   <td>{entry.cost}</td><td><Badge>{entry.status}</Badge></td><td>{formatScheduleIST(entry.createdAt)}</td>
                 </tr>
-              ))}</tbody>
+                );
+              })}</tbody>
             </table>
             </div>
           </details>

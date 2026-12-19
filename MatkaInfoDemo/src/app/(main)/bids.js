@@ -11,7 +11,7 @@ const sessions = { open: 'Open', close: 'Close', both: 'Open + Close' };
 const games = {
   ank: 'Single Ank', jodi: 'Jodi', single: 'Single Panna', double: 'Double Panna', triple: 'Triple Panna',
   sp_motor: 'SP Motor', dp_motor: 'DP Motor', half_open: 'Half Sangam (Open Ank)',
-  half_close: 'Half Sangam (Close Ank)', full: 'Full Sangam',
+  half_close: 'Half Sangam (Close Ank)', full: 'Full Sangam', odd_even: 'Odd Even',
 };
 const tones = {
   pending: [C.brown, C.amberSoft], won: [C.green, C.greenSoft],
@@ -64,14 +64,15 @@ function BidList({ marketId, tab }) {
       renderItem={({ item }) => {
         const [fg, bg] = tones[item.status] ?? tones.pending;
         const label = filters.find(([key]) => key === item.status)?.[1] ?? 'Pending';
-        const jodiBulk = item.game === 'jodi' && !!item.coverage?.length;
+        const bulk = !!item.coverage?.length && !['sp_motor', 'dp_motor'].includes(item.game);
+        const gameName = games[item.game] ?? item.game;
         return <View style={styles.bid}>
           <View style={styles.top}><Txt w="bold" style={{ flex: 1 }}>{item.marketName}</Txt><Pill label={label} fg={fg} bg={bg} /></View>
-          <Txt size={S.sm}>{jodiBulk ? 'Jodi Bulk' : games[item.game] ?? item.game} · {sessions[item.half]} · {jodiBulk ? `${item.coverage.length} Jodis` : item.value}</Txt>
-          {jodiBulk && <Txt size={S.sm}>{item.coverage.join(' · ')}</Txt>}
+          <Txt size={S.sm}>{bulk ? `${gameName} Bulk` : gameName} · {sessions[item.half]} · {bulk ? `${item.coverage.length} picks` : item.value}</Txt>
+          {bulk && <Txt size={S.sm}>{item.coverage.join(' · ')}</Txt>}
           <Txt size={S.xs} color={C.sub}>{fmtLong(item.date)} · {item.cost.toLocaleString()} pts entered</Txt>
           {item.status === 'won' && <Txt w="semibold" size={S.sm} color={C.green}>
-            {jodiBulk ? `Jodi ${item.winningPick} passed · ` : ''}Won {item.credited.toLocaleString()} demo pts
+            {bulk ? `${item.winningPick} passed · ` : ''}Won {item.credited.toLocaleString()} demo pts
           </Txt>}
         </View>;
       }}

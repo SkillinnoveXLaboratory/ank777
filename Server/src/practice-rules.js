@@ -2,13 +2,14 @@ import { addDays, dateKey, isValidPanna, minutesNow, overnight, runningDay, toMi
 export { playRoundDate as currentRound, runningDay } from './results.js';
 
 export const games = {
-  ank: { label: 'Single Ank', digits: 1, award: 960 },
-  jodi: { label: 'Jodi', digits: 2, award: 900 },
-  single: { label: 'Single Panna', digits: 3, distinct: 3, award: 1500 },
-  double: { label: 'Double Panna', digits: 3, distinct: 2, award: 3000 },
-  triple: { label: 'Triple Panna', digits: 3, distinct: 1, award: 9000 },
+  ank: { label: 'Single Ank', digits: 1, bulkLimit: 10, award: 960 },
+  jodi: { label: 'Jodi', digits: 2, bulkLimit: 100, award: 900 },
+  single: { label: 'Single Panna', digits: 3, distinct: 3, bulkLimit: 120, award: 1500 },
+  double: { label: 'Double Panna', digits: 3, distinct: 2, bulkLimit: 90, award: 3000 },
+  triple: { label: 'Triple Panna', digits: 3, distinct: 1, bulkLimit: 10, award: 9000 },
   sp_motor: { label: 'SP Motor', digits: 10, minDigits: 3, motor: 'single', award: 1500 },
   dp_motor: { label: 'DP Motor', digits: 10, minDigits: 2, motor: 'double', award: 3000 },
+  odd_even: { label: 'Odd Even', choices: ['Odd', 'Even'], award: 19 },
   half_open: { label: 'Half Sangam · Open Ank', digits: 4, award: 10000, paired: true },
   half_close: { label: 'Half Sangam · Close Ank', digits: 4, award: 10000, paired: true },
   full: { label: 'Full Sangam', digits: 6, award: 100000, paired: true },
@@ -72,8 +73,9 @@ export function practiceWindow(market, date, round, result, now) {
 }
 
 export function validPick(game, half, value) {
-  if (!Object.hasOwn(games, game)) return false;
+  if (typeof game !== 'string' || !Object.hasOwn(games, game)) return false;
   const rule = games[game];
+  if (rule.choices) return ['open', 'close'].includes(half) && rule.choices.includes(value);
   if (typeof value !== 'string' || !/^\d+$/.test(value)) return false;
   if (rule.motor) {
     return ['open', 'close'].includes(half) && value.length >= rule.minDigits
@@ -98,5 +100,6 @@ export function winningValue(entry, result) {
   if (entry.game === 'half_close') return `${result.openPanna}${result.closeAnk}`;
   if (entry.game === 'full') return `${result.openPanna}${result.closePanna}`;
   if (entry.game === 'ank') return String(result[entry.half + 'Ank']);
+  if (entry.game === 'odd_even') return Number(result[entry.half + 'Ank']) % 2 === 0 ? 'Even' : 'Odd';
   return result[entry.half + 'Panna'];
 }

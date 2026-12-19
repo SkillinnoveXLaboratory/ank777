@@ -33,6 +33,7 @@ function gameRule(game) {
 
 function presetValue(game, value) {
   const rule = gameRule(game);
+  if (rule.choices) throw httpError(400, 'This game uses fixed choices.');
   const half = game === 'jodi' || rule.paired ? 'both' : 'open';
   if (!validPick(game, half, value)) throw httpError(400, 'Enter a valid number for this game.');
   return rule.motor ? sortMotorDigits(value) : value;
@@ -40,14 +41,14 @@ function presetValue(game, value) {
 
 export async function pageNumbers(game, { prefix = '', page = '1' } = {}) {
   const rule = gameRule(game);
-  if (typeof prefix !== 'string' || !/^\d*$/.test(prefix) || prefix.length > rule.digits
+  if (typeof prefix !== 'string' || !/^\d*$/.test(prefix) || prefix.length > (rule.digits ?? 0)
     || typeof page !== 'string' || !/^\d+$/.test(page) || !Number.isSafeInteger(Number(page)) || Number(page) < 1) {
     throw httpError(400, 'Enter a digit prefix and valid page.');
   }
 
-  const overrides = await GameNumbers.findById(game).lean();
+  const overrides = rule.choices ? null : await GameNumbers.findById(game).lean();
   const hidden = new Set(overrides?.hidden);
-  const matches = defaults[game].filter((value) => value.startsWith(prefix) && !hidden.has(value));
+  const matches = rule.choices ?? defaults[game].filter((value) => value.startsWith(prefix) && !hidden.has(value));
   const pages = Math.max(1, Math.ceil(matches.length / pageSize));
   const current = Math.min(Number(page), pages);
   return {
